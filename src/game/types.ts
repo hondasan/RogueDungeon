@@ -1,14 +1,41 @@
 export type EquipSlot = 'weapon' | 'armor' | 'shield' | 'accessory';
+export type WeaponSlotTarget = 'mainWeapon' | 'subWeapon';
 
 export type WeaponCategory =
   | 'sword'
   | 'axe'
+  | 'spear'
+  | 'whip'
   | 'staff'
+  | 'ice_staff'
+  | 'thunder_staff'
   | 'holy_staff'
   | 'bow'
-  | 'claw';
+  | 'claw'
+  | 'orb'
+  | 'bomb';
 
 export type ChestRarity = 'wood' | 'silver' | 'gold';
+
+export type ItemRarity = 'N' | 'R' | 'SR' | 'SSR' | 'UR' | 'LEGEND';
+
+export type AffixKind =
+  | 'lifesteal'
+  | 'range'
+  | 'cd'
+  | 'extra_proj'
+  | 'crit'
+  | 'crit_dmg'
+  | 'dmg_reduce'
+  | 'move_spd'
+  | 'gold_bonus'
+  | 'exp_bonus';
+
+export interface EquipmentAffix {
+  kind: AffixKind;
+  label: string;
+  value: number;
+}
 
 export type BiomeType = 'ruins' | 'cave' | 'lava' | 'abyss';
 
@@ -26,8 +53,8 @@ export interface EquipmentItem {
   name: string;
   slot: EquipSlot;
   tier: number;
-  rarity: ChestRarity;
-  plusLevel: number;
+  rarity: ItemRarity;
+  chestSource: ChestRarity;
   icon: string;
   weaponCategory?: WeaponCategory;
   skillName?: string;
@@ -38,44 +65,78 @@ export interface EquipmentItem {
   atkBonus: number;
   defBonus: number;
   hpBonus: number;
-  spdBonus: number; // 倍率加算 (例: 0.12 = +12%)
-  critBonus: number; // 加算 (例: 0.1 = +10%)
-  cdReduction: number; // 0〜0.4
-  hpRegen: number; // 毎秒HP回復量
-  reviveOnce?: boolean; // きんのロザリオ効果
+  spdBonus: number;
+  critBonus: number;
+  cdReduction: number;
+  hpRegen: number;
+  reviveOnce?: boolean;
+  affixes: EquipmentAffix[];
+  sellPrice: number;
   description: string;
 }
 
 export interface PlayerEquipment {
-  weapon: EquipmentItem;
+  mainWeapon: EquipmentItem;
+  subWeapon: EquipmentItem | null;
   armor: EquipmentItem | null;
   shield: EquipmentItem | null;
   accessory: EquipmentItem | null;
 }
 
+export type PassiveId =
+  | 'atk_up'
+  | 'def_up'
+  | 'hp_up'
+  | 'spd_up'
+  | 'range_up'
+  | 'aspd_up'
+  | 'cd_up'
+  | 'crit_up'
+  | 'vamp_up'
+  | 'luck_up'
+  | 'magnet_up';
+
+export interface CampShopOffer {
+  offerId: string;
+  kind: 'passive' | 'potion' | 'heal';
+  passiveId?: PassiveId;
+  name: string;
+  desc: string;
+  cost: number;
+  purchased: boolean;
+}
+
 export interface ComputedStats {
   maxHp: number;
   atk: number;
+  subAtk: number;
   def: number;
   moveSpeed: number;
   attackSpeedMul: number;
+  rangeMul: number;
   critChance: number;
+  critDmgMul: number;
   cdReduction: number;
+  dmgReduce: number;
+  lifesteal: number;
   hpRegen: number;
+  killHeal: number;
+  goldBonus: number;
+  expBonus: number;
+  extraProj: number;
+  pickupRange: number;
+  luckLevel: number;
   hasRosary: boolean;
 }
 
 export interface PlayerInput {
   moveX: number;
   moveY: number;
-  attack: boolean;
-  skill: boolean;
-  dash: boolean;
   heal: boolean;
 }
 
 export interface PlayerState {
-  id: string; // 'p1' | 'p2'
+  id: string;
   name: string;
   colorIndex: 1 | 2;
   x: number;
@@ -92,26 +153,31 @@ export interface PlayerState {
   maxHp: number;
   potions: number;
   maxPotions: number;
+  gold: number;
   equipment: PlayerEquipment;
-  attackTimer: number;
-  skillTimer: number;
-  skillMaxCooldown: number;
-  dashTimer: number;
-  dashCooldown: number;
-  dashDirX: number;
-  dashDirY: number;
+  passives: Record<string, number>;
+  mainAttackTimer: number;
+  mainSkillTimer: number;
+  mainSkillMaxCd: number;
+  subAttackTimer: number;
+  subSkillTimer: number;
+  subSkillMaxCd: number;
+  orbAngle: number;
+  orbBurstTimer: number;
   invulnTimer: number;
   defBuffTimer: number;
   rosaryUsedFloor: boolean;
   downed: boolean;
-  reviveProgress: number; // 0..1
+  reviveProgress: number;
   pendingChests: ChestRarity[];
   kills: number;
   walkPhase: number;
   swingTimer: number;
   swingAngle: number;
   gachaResult: GachaResult | null;
-  campLoot: CampLootItem[];
+  campBag: EquipmentItem[];
+  campShop: CampShopOffer[];
+  campSoldGold: number;
   campReady: boolean;
 }
 
@@ -121,18 +187,37 @@ export interface GachaResult {
   headline: string;
 }
 
-export interface CampLootItem {
-  lootId: string;
-  rarity: ChestRarity;
-  item: EquipmentItem;
-  status: 'pending' | 'equipped' | 'discarded';
-}
+export type EnemyKind =
+  | 'slime'
+  | 'goblin'
+  | 'bat'
+  | 'skeleton'
+  | 'golem'
+  | 'dragon'
+  | 'mushroom'
+  | 'bomb'
+  | 'orc'
+  | 'wizard'
+  | 'slime_knight'
+  | 'mimic'
+  | 'gargoyle'
+  | 'reaper';
 
-export type EnemyAiType = 'chase' | 'dash' | 'ranged' | 'tank';
+export type EnemyAiType =
+  | 'chase'
+  | 'dash'
+  | 'ranged'
+  | 'tank'
+  | 'poison'
+  | 'bomber'
+  | 'charger'
+  | 'mage3'
+  | 'ghost'
+  | 'summoner';
 
 export interface EnemyState {
   id: string;
-  kind: 'slime' | 'goblin' | 'bat' | 'skeleton' | 'golem' | 'dragon';
+  kind: EnemyKind;
   name: string;
   aiType: EnemyAiType;
   x: number;
@@ -146,26 +231,33 @@ export interface EnemyState {
   def: number;
   speed: number;
   expValue: number;
+  goldValue: number;
   tintColor: string | null;
   isMetal: boolean;
+  isElite: boolean;
   attackTimer: number;
   actionTimer: number;
   stunTimer: number;
   slowTimer: number;
   hitFlashTimer: number;
   walkPhase: number;
+  telegraphTimer: number;
+  telegraphMax?: number;
+  telegraphType?: 'explode' | 'charge';
+  telegraphAngle?: number;
 }
 
 export interface ProjectileState {
   id: string;
-  ownerId: string; // player id or 'enemy'
+  ownerId: string;
   fromEnemy: boolean;
   kind:
     | 'arrow'
     | 'boomerang'
     | 'magic_bolt'
+    | 'ice_bolt'
     | 'holy_bolt'
-    | 'fire_orb'
+    | 'bomb_proj'
     | 'enemy_bolt';
   x: number;
   y: number;
@@ -174,6 +266,9 @@ export interface ProjectileState {
   radius: number;
   damage: number;
   isCrit: boolean;
+  critDmgMul?: number;
+  lifesteal?: number;
+  aoeRadius?: number;
   life: number;
   maxLife: number;
   pierce: boolean;
@@ -182,19 +277,42 @@ export interface ProjectileState {
   color: string;
 }
 
+export interface HazardZone {
+  id: string;
+  kind: 'poison' | 'fire';
+  fromEnemy: boolean;
+  ownerId: string;
+  x: number;
+  y: number;
+  radius: number;
+  damagePerTick: number;
+  tickTimer: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface LightningBolt {
+  id: string;
+  points: Array<{ x: number; y: number }>;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
 export interface MapChest {
   id: string;
   x: number;
   y: number;
   rarity: ChestRarity;
-  collectedBy: string[]; // プレイヤーIDごと個別回収
+  collectedBy: string[];
 }
 
 export interface FloorDrop {
   id: string;
-  kind: 'chest' | 'potion';
-  ownerId: string | null; // chestは個別ドロップ、potionは共有拾得可
+  kind: 'chest' | 'potion' | 'coin';
+  ownerId: string | null;
   rarity?: ChestRarity;
+  goldAmount?: number;
   x: number;
   y: number;
   life: number;
@@ -213,7 +331,7 @@ export interface FloatingText {
 
 export interface VisualEffect {
   id: string;
-  kind: 'slash' | 'ring' | 'explosion' | 'heal_area' | 'hit' | 'levelup';
+  kind: 'slash' | 'ring' | 'explosion' | 'heal_area' | 'hit' | 'levelup' | 'thrust';
   x: number;
   y: number;
   radius: number;
@@ -226,7 +344,7 @@ export interface VisualEffect {
 
 export interface RoomRect {
   id: number;
-  x: number; // tile coords
+  x: number;
   y: number;
   w: number;
   h: number;
@@ -238,11 +356,11 @@ export interface FloorData {
   floor: number;
   seed: number;
   biome: BiomeType;
-  width: number; // tiles
-  height: number; // tiles
-  tileSize: number; // px (48)
-  tiles: number[]; // 0 = wall, 1 = floor
-  explored: number[]; // 0 = hidden, 1 = explored
+  width: number;
+  height: number;
+  tileSize: number;
+  tiles: number[];
+  explored: number[];
   rooms: RoomRect[];
   spawnPoint: { x: number; y: number };
   stairsPoint: { x: number; y: number };
@@ -257,10 +375,13 @@ export interface SfxEvent {
     | 'holy'
     | 'bow'
     | 'claw'
+    | 'thunder'
+    | 'bomb'
     | 'hit'
     | 'crit'
     | 'hurt'
     | 'chest'
+    | 'coin'
     | 'potion'
     | 'levelup'
     | 'stairs'
@@ -273,19 +394,21 @@ export interface SimulationSnapshot {
   floor: number;
   seed: number;
   phase: GamePhase;
-  stairsCountdown: number | null;
+  waveCount: number;
+  nextWaveSec: number;
   players: PlayerState[];
   enemies: EnemyState[];
   projectiles: ProjectileState[];
+  hazards: HazardZone[];
+  lightnings: LightningBolt[];
   chests: MapChest[];
   drops: FloorDrop[];
   effects: VisualEffect[];
   floatingTexts: FloatingText[];
   sfxEvents: SfxEvent[];
-  exploredDiff?: number[]; // 新たに探索済みになったタイルインデックス
+  exploredDiff?: number[];
 }
 
-// P2P メッセージ型
 export type NetMessage =
   | { type: 'hello'; playerName: string }
   | { type: 'lobby_state'; hostName: string; guestConnected: boolean }
@@ -296,7 +419,11 @@ export type NetMessage =
   | { type: 'input'; input: PlayerInput }
   | { type: 'snapshot'; snapshot: SimulationSnapshot }
   | { type: 'camp_enter'; floor: number; players: PlayerState[] }
-  | { type: 'camp_action'; lootId: string; action: 'equip' | 'discard' }
+  | { type: 'camp_equip'; itemUid: string; targetSlot?: WeaponSlotTarget }
+  | { type: 'camp_unequip_sub' }
+  | { type: 'camp_swap_weapons' }
+  | { type: 'camp_sell_all' }
+  | { type: 'camp_buy_shop'; offerId: string }
   | { type: 'camp_ready'; ready: boolean }
   | { type: 'camp_state'; players: PlayerState[] }
   | { type: 'gameover'; floor: number; players: PlayerState[] }

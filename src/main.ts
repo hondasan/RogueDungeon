@@ -333,7 +333,6 @@ class GameApp {
       } else if (this.netMode === 'host' && this.phase === 'lobby') {
         this.updateHostLobbyUI('相方が切断しました。待機中…', false);
       } else if (this.netMode === 'host' && this.sim) {
-        // ホスト側は相方が落ちたらソロとして続行可能にする
         this.sim.players = this.sim.players.filter((p) => p.id === 'p1');
         this.sim.isCoop = false;
         this.netMode = 'solo';
@@ -343,6 +342,12 @@ class GameApp {
     this.peer.onMessage = (msg: NetMessage) => {
       this.handleNetMessage(msg);
     };
+  }
+
+  private syncCampToGuest(): void {
+    if (this.netMode === 'host' && this.sim) {
+      this.peer.send({ type: 'camp_state', players: structuredClone(this.sim.players) });
+    }
   }
 
   private handleNetMessage(msg: NetMessage): void {
@@ -362,10 +367,38 @@ class GameApp {
         case 'input':
           this.sim?.setInput('p2', msg.input);
           break;
-        case 'camp_action':
+        case 'camp_equip':
           if (this.sim && this.phase === 'camp') {
-            this.sim.applyCampAction('p2', msg.lootId, msg.action);
-            this.peer.send({ type: 'camp_state', players: structuredClone(this.sim.players) });
+            this.sim.equipFromCampBag('p2', msg.itemUid, msg.targetSlot);
+            this.syncCampToGuest();
+            this.refreshCampUI();
+          }
+          break;
+        case 'camp_unequip_sub':
+          if (this.sim && this.phase === 'camp') {
+            this.sim.unequipSubWeapon('p2');
+            this.syncCampToGuest();
+            this.refreshCampUI();
+          }
+          break;
+        case 'camp_swap_weapons':
+          if (this.sim && this.phase === 'camp') {
+            this.sim.swapWeaponsInCamp('p2');
+            this.syncCampToGuest();
+            this.refreshCampUI();
+          }
+          break;
+        case 'camp_sell_all':
+          if (this.sim && this.phase === 'camp') {
+            this.sim.sellAllCampBag('p2');
+            this.syncCampToGuest();
+            this.refreshCampUI();
+          }
+          break;
+        case 'camp_buy_shop':
+          if (this.sim && this.phase === 'camp') {
+            this.sim.buyCampShopOffer('p2', msg.offerId);
+            this.syncCampToGuest();
             this.refreshCampUI();
           }
           break;
@@ -375,7 +408,7 @@ class GameApp {
             if (advanced) {
               this.onHostAdvancedToFloor();
             } else {
-              this.peer.send({ type: 'camp_state', players: structuredClone(this.sim.players) });
+              this.syncCampToGuest();
               this.refreshCampUI();
             }
           }
@@ -457,7 +490,7 @@ class GameApp {
             }
             this.refreshGachaUI();
           }
-        }, 550);
+        }, 500);
       },
       onEnterDungeon: () => {
         if (this.netMode === 'guest') {
@@ -502,27 +535,54 @@ class GameApp {
     if (players.length === 0) return;
 
     renderCampScreen(this.uiLayer, floor, players, this.localPlayerId, {
-      onEquipLoot: (lootId) => {
+      onEquipItem: (itemUid, targetSlot) => {
         sound.play('chest');
         if (this.netMode === 'guest') {
-          this.peer.send({ type: 'camp_action', lootId, action: 'equip' });
+          this.peer.send({ type: 'camp_equip', itemUid, targetSlot });
         } else if (this.sim) {
-          this.sim.applyCampAction(this.localPlayerId, lootId, 'equip');
-          if (this.netMode === 'host') {
-            this.peer.send({ type: 'camp_state', players: structuredClone(this.sim.players) });
-          }
+          this.sim.equipFromCampBag(this.localPlayerId, itemUid, targetSlot);
+          this.syncCampToGuest();
           this.refreshCampUI(floor);
         }
       },
-      onDiscardLoot: (lootId) => {
+      onUnequipSub: () => {
         if (this.netMode === 'guest') {
-          this.peer.send({ type: 'camp_action', lootId, action: 'discard' });
+          this.peer.send({ type: 'camp_unequip_sub' });
         } else if (this.sim) {
-          this.sim.applyCampAction(this.localPlayerId, lootId, 'discard');
-          if (this.netMode === 'host') {
-            this.peer.send({ type: 'camp_state', players: structuredClone(this.sim.players) });
-          }
+          this.sim.unequipSubWeapon(this.localPlayerId);
+          this.syncCampToGuest();
           this.refreshCampUI(floor);
+        }
+      },
+      onSwapWeapons: () => {
+        if (this.netMode === 'guest') {
+          this.peer.send({ type: 'camp_swap_weapons' });
+        } else if (this.sim) {
+          this.sim.swapWeaponsInCamp(this.localPlayerId);
+          this.syncCampToGuest();
+          this.refreshCampUI(floor);
+        }
+      },
+      onSellAllBag: () => {
+        sound.play('coin');
+        if (this.netMode === 'guest') {
+          this.peer.send({ type: 'camp_sell_all' });
+        } else if (this.sim) {
+          const earned = this.sim.sellAllCampBag(this.localPlayerId);
+          if (earned > 0) this.showToast(`+${earned}G で売却しました！`);
+          this.syncCampToGuest();
+          this.refreshCampUI(floor);
+        }
+      },
+      onBuyShop: (offerId) => {
+        sound.play('potion');
+        if (this.netMode === 'guest') {
+          this.peer.send({ type: 'camp_buy_shop', offerId });
+        } else if (this.sim) {
+          if (this.sim.buyCampShopOffer(this.localPlayerId, offerId)) {
+            this.syncCampToGuest();
+            this.refreshCampUI(floor);
+          }
         }
       },
       onReady: () => {
@@ -536,9 +596,7 @@ class GameApp {
           if (advanced) {
             this.onHostAdvancedToFloor();
           } else {
-            if (this.netMode === 'host') {
-              this.peer.send({ type: 'camp_state', players: structuredClone(this.sim.players) });
-            }
+            this.syncCampToGuest();
             this.refreshCampUI(floor);
           }
         }
@@ -620,6 +678,8 @@ class GameApp {
         this.hud.render(
           this.guestSnapshot.floor,
           this.guestFloorData.biome,
+          this.guestSnapshot.waveCount,
+          this.guestSnapshot.nextWaveSec,
           this.guestSnapshot.players,
           this.localPlayerId,
           this.records.muted,
@@ -640,7 +700,6 @@ class GameApp {
     this.sim.setInput(this.localPlayerId, myInput);
     this.sim.step(dt);
 
-    // 状態遷移チェック
     if (this.sim.phase === 'camp') {
       const snap = this.sim.consumeSnapshot();
       for (const sfx of snap.sfxEvents) sound.play(sfx.type);
@@ -684,6 +743,8 @@ class GameApp {
     this.hud.render(
       snapshot.floor,
       this.sim.floorData.biome,
+      snapshot.waveCount,
+      snapshot.nextWaveSec,
       snapshot.players,
       this.localPlayerId,
       this.records.muted,

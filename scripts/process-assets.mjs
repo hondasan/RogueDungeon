@@ -14,20 +14,35 @@ const SPRITE_FILES = [
   'enemy_skeleton.png',
   'enemy_golem.png',
   'enemy_dragon.png',
+  'enemy_mushroom.png',
+  'enemy_bomb.png',
+  'enemy_orc.png',
+  'enemy_wizard.png',
+  'enemy_slime_knight.png',
+  'enemy_mimic.png',
+  'enemy_gargoyle.png',
+  'enemy_reaper.png',
   'chest_wood.png',
   'chest_silver.png',
   'chest_gold.png',
   'stairs.png',
-  'potion.png'
+  'potion.png',
+  'coin.png'
 ];
 
 const ICON_FILES = [
   'icon_sword.png',
   'icon_axe.png',
+  'icon_spear.png',
+  'icon_whip.png',
   'icon_staff.png',
+  'icon_ice_staff.png',
+  'icon_thunder_staff.png',
   'icon_holy_staff.png',
   'icon_bow.png',
   'icon_claw.png',
+  'icon_orb.png',
+  'icon_bomb.png',
   'icon_armor.png',
   'icon_shield.png',
   'icon_accessory.png'

@@ -1,6 +1,6 @@
 :root {
   --bg-dark: #14101a;
-  --panel-bg: rgba(24, 19, 32, 0.94);
+  --panel-bg: rgba(24, 19, 32, 0.95);
   --panel-border: #eab308;
   --panel-border-soft: rgba(251, 191, 36, 0.45);
   --text-main: #fefce8;
@@ -66,9 +66,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
-    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-  background-color: rgba(12, 9, 18, 0.78);
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  background-color: rgba(12, 9, 18, 0.8);
   background-size: cover;
   background-position: center;
   overflow-y: auto;
@@ -77,23 +77,23 @@ body {
 
 .dq-panel {
   width: 100%;
-  max-width: 680px;
+  max-width: 720px;
   max-height: 94vh;
   overflow-y: auto;
   background: var(--panel-bg);
   border: 3px solid var(--text-main);
-  box-shadow: 0 0 0 3px #1c1917, 0 18px 42px rgba(0, 0, 0, 0.75);
+  box-shadow: 0 0 0 3px #1c1917, 0 18px 42px rgba(0, 0, 0, 0.78);
   border-radius: 16px;
-  padding: 20px 22px;
+  padding: 18px 20px;
 }
 
 .dq-panel.wide {
-  max-width: 820px;
+  max-width: 960px;
 }
 
 .title-header {
   text-align: center;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .game-badge {
@@ -106,12 +106,12 @@ body {
   background: rgba(251, 191, 36, 0.18);
   border: 1px solid var(--panel-border);
   color: var(--accent-gold);
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .game-title {
   margin: 0;
-  font-size: clamp(24px, 4.6vw, 38px);
+  font-size: clamp(23px, 4.5vw, 36px);
   line-height: 1.2;
   color: #fef08a;
   text-shadow: 0 3px 0 #78350f, 0 6px 14px rgba(0, 0, 0, 0.7);
@@ -127,7 +127,7 @@ body {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 10px;
-  margin: 14px 0;
+  margin: 12px 0;
 }
 
 .record-card {
@@ -154,7 +154,7 @@ body {
   display: flex;
   gap: 8px;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .name-input-row label {
@@ -189,7 +189,7 @@ body {
 
 .btn-row {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -197,8 +197,8 @@ body {
   appearance: none;
   border: 2px solid #fefce8;
   border-radius: 12px;
-  padding: 12px 18px;
-  font-size: 15px;
+  padding: 11px 16px;
+  font-size: 14px;
   font-weight: 800;
   color: #1c1917;
   background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
@@ -214,7 +214,7 @@ body {
 }
 
 .dq-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.42;
   cursor: not-allowed;
 }
 
@@ -237,19 +237,19 @@ body {
   box-shadow: 0 3px 0 rgba(0, 0, 0, 0.5);
 }
 
-.dq-btn.danger {
-  color: #fff;
-  background: linear-gradient(180deg, #f87171 0%, #dc2626 100%);
-  box-shadow: 0 4px 0 #7f1d1d;
+.dq-btn.sm {
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 9px;
 }
 
 .controls-guide {
-  margin-top: 14px;
+  margin-top: 12px;
   padding: 10px 12px;
   background: rgba(0, 0, 0, 0.35);
   border-radius: 10px;
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--text-sub);
 }
 
@@ -258,7 +258,7 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 10px;
   flex-wrap: wrap;
 }
 
@@ -283,12 +283,12 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
+  padding: 4px 11px;
   border-radius: 999px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   background: rgba(255, 255, 255, 0.08);
-  margin: 8px 0;
+  margin: 6px 0;
 }
 
 .status-pill.ok {
@@ -299,7 +299,7 @@ body {
 /* ====== 出発ガチャ ====== */
 .gacha-stage {
   text-align: center;
-  padding: 10px 0;
+  padding: 8px 0;
 }
 
 .gacha-chest-btn {
@@ -340,33 +340,80 @@ body {
 
 .gacha-results-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
   gap: 12px;
-  margin-top: 14px;
+  margin-top: 12px;
 }
 
-/* ====== 装備カード・差分比較 ====== */
+/* ====== レアリティ6段階 & 装備カード ====== */
+.rarity-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 5px;
+  margin-right: 5px;
+  vertical-align: middle;
+  color: #0f172a;
+}
+
+.rarity-N .rarity-badge {
+  background: #cbd5e1;
+}
+.rarity-R .rarity-badge {
+  background: #60a5fa;
+  color: #082f49;
+}
+.rarity-SR .rarity-badge {
+  background: #c084fc;
+  color: #2e1065;
+}
+.rarity-SSR .rarity-badge {
+  background: #facc15;
+  color: #422006;
+}
+.rarity-UR .rarity-badge {
+  background: linear-gradient(90deg, #38bdf8, #f472b6, #fde047);
+  color: #0f172a;
+}
+.rarity-LEGEND .rarity-badge {
+  background: linear-gradient(90deg, #fb7185, #f59e0b);
+  color: #fff;
+}
+
 .equip-card {
-  background: rgba(255, 255, 255, 0.06);
-  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.05);
+  border: 2px solid rgba(255, 255, 255, 0.22);
   border-radius: 12px;
-  padding: 12px;
+  padding: 10px 12px;
   text-align: left;
 }
 
-.equip-card.rarity-wood {
-  border-color: #d97706;
+.equip-card.rarity-N {
+  border-color: #94a3b8;
 }
-
-.equip-card.rarity-silver {
-  border-color: #38bdf8;
-  background: rgba(56, 189, 248, 0.08);
+.equip-card.rarity-R {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.08);
 }
-
-.equip-card.rarity-gold {
+.equip-card.rarity-SR {
+  border-color: #a855f7;
+  background: rgba(168, 85, 247, 0.1);
+}
+.equip-card.rarity-SSR {
   border-color: #facc15;
   background: rgba(250, 204, 21, 0.11);
-  box-shadow: 0 0 18px rgba(250, 204, 21, 0.2);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.18);
+}
+.equip-card.rarity-UR {
+  border-color: #38bdf8;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(244, 114, 182, 0.14));
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.25);
+}
+.equip-card.rarity-LEGEND {
+  border-color: #fb7185;
+  background: linear-gradient(135deg, rgba(251, 113, 133, 0.18), rgba(251, 191, 36, 0.16));
+  box-shadow: 0 0 22px rgba(251, 113, 133, 0.35);
 }
 
 .equip-card-head {
@@ -376,17 +423,17 @@ body {
 }
 
 .equip-icon {
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
   object-fit: contain;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.38);
   border-radius: 8px;
   padding: 4px;
   flex-shrink: 0;
 }
 
 .equip-name {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 900;
   color: #fef08a;
 }
@@ -394,26 +441,46 @@ body {
 .equip-slot-badge {
   font-size: 11px;
   color: var(--text-sub);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .equip-desc {
-  margin-top: 6px;
-  font-size: 12px;
+  margin-top: 5px;
+  font-size: 11px;
   color: var(--text-sub);
-  line-height: 1.45;
+  line-height: 1.4;
+}
+
+.affix-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.affix-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
 }
 
 .diff-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 5px;
+  margin-top: 6px;
 }
 
 .diff-tag {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.4);
 }
@@ -421,11 +488,9 @@ body {
 .diff-up {
   color: var(--accent-green);
 }
-
 .diff-down {
   color: var(--accent-red);
 }
-
 .diff-same {
   color: #94a3b8;
 }
@@ -448,7 +513,7 @@ body {
 }
 
 .hud-status-box {
-  background: rgba(16, 12, 24, 0.8);
+  background: rgba(16, 12, 24, 0.82);
   border: 2px solid rgba(254, 240, 138, 0.65);
   border-radius: 10px;
   padding: 7px 10px;
@@ -461,7 +526,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 13px;
+  gap: 6px;
+  font-size: 12px;
   font-weight: 900;
   margin-bottom: 4px;
 }
@@ -496,9 +562,10 @@ body {
 
 .hud-equip-strip {
   display: flex;
-  gap: 5px;
+  gap: 4px;
   margin-top: 5px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .hud-equip-mini {
@@ -506,24 +573,33 @@ body {
   height: 24px;
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
   padding: 2px;
   object-fit: contain;
 }
 
 .hud-center-badge {
-  background: rgba(16, 12, 24, 0.82);
+  background: rgba(16, 12, 24, 0.84);
   border: 2px solid rgba(251, 191, 36, 0.65);
   border-radius: 999px;
-  padding: 5px 14px;
+  padding: 5px 12px;
   text-align: center;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 900;
   color: #fef08a;
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.hud-wave-pill {
+  background: rgba(249, 115, 22, 0.25);
+  border: 1px solid rgba(251, 146, 60, 0.65);
+  color: #fdba74;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
 }
 
 .hud-mini-btn {
@@ -551,7 +627,7 @@ body {
   bottom: 10px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(12, 10, 18, 0.72);
+  background: rgba(12, 10, 18, 0.75);
   padding: 4px 12px;
   border-radius: 999px;
   font-size: 11px;
@@ -559,7 +635,7 @@ body {
   white-space: nowrap;
 }
 
-/* ====== タッチコントロール ====== */
+/* ====== タッチコントロール（移動＋やくそう1ボタン） ====== */
 #touch-layer {
   position: absolute;
   inset: 0;
@@ -570,19 +646,19 @@ body {
 .touch-zone-left {
   position: absolute;
   left: 0;
-  top: 25%;
+  top: 24%;
   bottom: 0;
-  width: 48%;
+  width: 55%;
   pointer-events: auto;
 }
 
 .joy-hint {
   position: absolute;
-  left: 22px;
+  left: 20px;
   bottom: max(22px, env(safe-area-inset-bottom));
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
-  border: 1.5px dashed rgba(255, 255, 255, 0.25);
+  color: rgba(255, 255, 255, 0.48);
+  border: 1.5px dashed rgba(255, 255, 255, 0.28);
   border-radius: 999px;
   padding: 6px 12px;
 }
@@ -613,26 +689,24 @@ body {
 
 .touch-zone-right {
   position: absolute;
-  right: max(14px, env(safe-area-inset-right));
-  bottom: max(18px, env(safe-area-inset-bottom));
-  width: 210px;
-  height: 195px;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(22px, env(safe-area-inset-bottom));
   pointer-events: auto;
 }
 
 .tbtn {
-  position: absolute;
   border-radius: 50%;
-  border: 2.5px solid #fefce8;
+  border: 3px solid #fefce8;
   color: #fff;
   font-weight: 900;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.6);
   touch-action: none;
   cursor: pointer;
+  position: relative;
 }
 
 .tbtn.pressed {
@@ -640,80 +714,84 @@ body {
   filter: brightness(1.15);
 }
 
-.tbtn-attack {
-  right: 4px;
-  bottom: 4px;
-  width: 84px;
-  height: 84px;
+.tbtn-heal-single {
+  width: 78px;
+  height: 78px;
   font-size: 13px;
-  background: radial-gradient(circle at 35% 35%, #fb923c, #dc2626);
-}
-
-.tbtn-skill {
-  right: 102px;
-  bottom: 18px;
-  width: 64px;
-  height: 64px;
-  font-size: 12px;
-  background: radial-gradient(circle at 35% 35%, #60a5fa, #2563eb);
-}
-
-.tbtn-dash {
-  right: 14px;
-  bottom: 102px;
-  width: 60px;
-  height: 60px;
-  font-size: 12px;
-  background: radial-gradient(circle at 35% 35%, #a78bfa, #6d28d9);
-}
-
-.tbtn-heal {
-  right: 92px;
-  bottom: 96px;
-  width: 56px;
-  height: 56px;
-  font-size: 11px;
   background: radial-gradient(circle at 35% 35%, #4ade80, #15803d);
-}
-
-.tbtn.on-cooldown {
-  opacity: 0.55;
-}
-
-.tbtn-cd {
-  font-size: 11px;
-  color: #fef08a;
 }
 
 .tbtn-badge {
   position: absolute;
   top: -4px;
   right: -4px;
-  min-width: 20px;
-  height: 20px;
+  min-width: 24px;
+  height: 24px;
   border-radius: 999px;
   background: #1c1917;
-  border: 1.5px solid #4ade80;
+  border: 2px solid #4ade80;
   color: #4ade80;
-  font-size: 11px;
+  font-size: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-/* ====== キャンプ ====== */
-.camp-loot-list {
+/* ====== キャンプ（ステータス・装備5枠・バッグ・ショップ） ====== */
+.camp-section-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: #fde047;
+  margin: 12px 0 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.camp-stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 12px;
-  margin: 14px 0;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.camp-stat-panel {
+  background: rgba(0, 0, 0, 0.36);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.camp-stat-panel.ally {
+  border-color: rgba(244, 114, 182, 0.5);
+}
+
+.stat-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 11px;
+}
+
+.stat-kv {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+.stat-kv b {
+  color: #fef08a;
+  display: block;
+  font-size: 12px;
 }
 
 .camp-current-bar {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 8px;
-  margin: 10px 0 14px;
 }
 
 .camp-slot-pill {
@@ -721,16 +799,44 @@ body {
   align-items: center;
   gap: 8px;
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
   border-radius: 10px;
   padding: 6px 8px;
   font-size: 12px;
 }
 
 .camp-slot-pill img {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   object-fit: contain;
+}
+
+.camp-loot-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.camp-shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.shop-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1.5px solid rgba(251, 191, 36, 0.4);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.shop-card.bought {
+  opacity: 0.48;
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .toast-banner {
@@ -751,7 +857,7 @@ body {
 
 @media (max-width: 600px) {
   .dq-panel {
-    padding: 14px 14px;
+    padding: 12px 12px;
   }
   .hud-status-box {
     min-width: 142px;
@@ -760,7 +866,7 @@ body {
   .hud-center-badge {
     font-size: 11px;
     padding: 4px 8px;
-    gap: 5px;
+    gap: 4px;
     flex-wrap: nowrap;
     white-space: nowrap;
   }
@@ -769,5 +875,8 @@ body {
   }
   .hud-pc-hint {
     display: none;
+  }
+  .stat-kv-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

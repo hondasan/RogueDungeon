@@ -1,60 +1,88 @@
-import type { EquipmentItem, GachaResult } from '../game/types';
+import type { EquipmentItem, GachaResult, ItemRarity } from '../game/types';
 import type { Rng } from '../game/rng';
 import {
   ACCESSORY_TEMPLATES,
   ARMOR_TEMPLATES,
   SHIELD_TEMPLATES,
   WEAPON_TEMPLATES,
-  instantiateEquipment
+  instantiateEquipment,
+  rollAffixes
 } from './equipment';
 
 /**
- * 冒険開始時の無料1回「出発ガチャ（ふくびき）」
- * - 65%（木）: ティア1初期武器
- * - 28%（銀）: ティア2上位武器 ＋ おまけ防具（ぬののふく or おなべのふた等）
- * -  7%（金）: ティア3武器 または ティア2武器＋ほしふるうでわ
+ * Ver 2.0 出発ガチャ：全12武器カテゴリ＆レアリティ（N〜UR）対応！
  */
 export function rollStartGacha(rng: Rng, uidPrefix = 'gacha'): GachaResult {
   const roll = rng.next();
 
-  if (roll < 0.65) {
+  if (roll < 0.62) {
     const tier1Weapons = WEAPON_TEMPLATES.filter((w) => w.tier === 1);
-    const weapon = instantiateEquipment(rng.pick(tier1Weapons), 'wood', 0, `${uidPrefix}_w`);
+    const rarity: ItemRarity = rng.chance(0.28) ? 'R' : 'N';
+    const weapon = instantiateEquipment(
+      rng.pick(tier1Weapons),
+      rarity,
+      'wood',
+      rollAffixes(rarity, rng),
+      `${uidPrefix}_w`
+    );
     return {
       rarity: 'wood',
       items: [weapon],
-      headline: '旅立ちの装備をひきあてた！'
+      headline: rarity === 'R' ? 'ちょっと良い初期武器をひきあてた！' : '旅立ちの武器をひきあてた！'
     };
   }
 
-  if (roll < 0.93) {
+  if (roll < 0.91) {
     const tier2Weapons = WEAPON_TEMPLATES.filter((w) => w.tier === 2);
-    const weapon = instantiateEquipment(rng.pick(tier2Weapons), 'silver', 0, `${uidPrefix}_w`);
+    const rarity: ItemRarity = rng.chance(0.45) ? 'SR' : 'R';
+    const weapon = instantiateEquipment(
+      rng.pick(tier2Weapons),
+      rarity,
+      'silver',
+      rollAffixes(rarity, rng),
+      `${uidPrefix}_w`
+    );
+    // 銀あたり：サブ初期武器または初期防具
+    const subPool = WEAPON_TEMPLATES.filter((w) => w.tier === 1);
     const bonusPool = [ARMOR_TEMPLATES[0], ARMOR_TEMPLATES[1], SHIELD_TEMPLATES[0], SHIELD_TEMPLATES[1]];
-    const bonus = instantiateEquipment(rng.pick(bonusPool), 'silver', 0, `${uidPrefix}_b`);
+    const bonus = rng.chance(0.5)
+      ? instantiateEquipment(rng.pick(subPool), 'N', 'wood', [], `${uidPrefix}_sub`)
+      : instantiateEquipment(rng.pick(bonusPool), 'R', 'silver', [], `${uidPrefix}_arm`);
+
     return {
       rarity: 'silver',
       items: [weapon, bonus],
-      headline: '銀のふくびき！序盤から頼もしいセット！'
+      headline: '銀のふくびき！序盤から頼もしい2点セット！'
     };
   }
 
-  // 7% 金の超大当たり
-  const items: EquipmentItem[] = [];
-  if (rng.chance(0.55)) {
-    const tier3Weapons = WEAPON_TEMPLATES.filter((w) => w.tier === 3);
-    items.push(instantiateEquipment(rng.pick(tier3Weapons), 'gold', 1, `${uidPrefix}_w`));
-    items.push(instantiateEquipment(SHIELD_TEMPLATES[1], 'silver', 0, `${uidPrefix}_s`));
+  // 9% 金の大当たり（SSR / 稀にUR！）
+  const rarity: ItemRarity = rng.chance(0.22) ? 'UR' : 'SSR';
+  const tier3Weapons = WEAPON_TEMPLATES.filter((w) => w.tier === 3);
+  const tier1Weapons = WEAPON_TEMPLATES.filter((w) => w.tier === 1);
+  const items: EquipmentItem[] = [
+    instantiateEquipment(
+      rng.pick(tier3Weapons),
+      rarity,
+      'gold',
+      rollAffixes(rarity, rng),
+      `${uidPrefix}_w`
+    )
+  ];
+
+  if (rng.chance(0.5)) {
+    items.push(
+      instantiateEquipment(rng.pick(tier1Weapons), 'R', 'silver', rollAffixes('R', rng), `${uidPrefix}_sub`)
+    );
   } else {
-    const tier2Weapons = WEAPON_TEMPLATES.filter((w) => w.tier === 2);
-    const starBracelet = ACCESSORY_TEMPLATES.find((a) => a.templateId === 'acc_5') ?? ACCESSORY_TEMPLATES[0];
-    items.push(instantiateEquipment(rng.pick(tier2Weapons), 'gold', 1, `${uidPrefix}_w`));
-    items.push(instantiateEquipment(starBracelet, 'gold', 0, `${uidPrefix}_acc`));
+    items.push(
+      instantiateEquipment(ACCESSORY_TEMPLATES[2], 'SR', 'gold', rollAffixes('SR', rng), `${uidPrefix}_acc`)
+    );
   }
 
   return {
     rarity: 'gold',
     items,
-    headline: '金の大当たり！！最高のスタートダッシュ！'
+    headline: rarity === 'UR' ? '奇跡のUR大当たり！！伝説の幕開けだ！' : '金の大当たり！！SSR武器でスタートダッシュ！'
   };
 }

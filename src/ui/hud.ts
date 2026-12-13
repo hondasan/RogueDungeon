@@ -1,3 +1,4 @@
+import { RARITY_META } from '../data/equipment';
 import { getBiomeLabel } from '../game/dungeonGenerator';
 import type { BiomeType, PlayerState } from '../game/types';
 
@@ -20,6 +21,8 @@ export class HudView {
   public render(
     floor: number,
     biome: BiomeType,
+    waveCount: number,
+    nextWaveSec: number,
     players: PlayerState[],
     localPlayerId: string,
     muted: boolean,
@@ -33,7 +36,8 @@ export class HudView {
     const expPct = Math.max(0, Math.min(100, (me.exp / Math.max(1, me.nextExp)) * 100));
 
     const equipIcons = [
-      me.equipment.weapon,
+      me.equipment.mainWeapon,
+      me.equipment.subWeapon,
       me.equipment.armor,
       me.equipment.shield,
       me.equipment.accessory
@@ -41,7 +45,7 @@ export class HudView {
       .filter((e): e is NonNullable<typeof e> => Boolean(e))
       .map(
         (e) =>
-          `<img class="hud-equip-mini" src="./assets/${e.icon}" title="${escapeHtml(e.name)}" alt="${escapeHtml(e.name)}" />`
+          `<img class="hud-equip-mini" style="border-color:${RARITY_META[e.rarity].color};" src="./assets/${e.icon}" title="[${RARITY_META[e.rarity].label}] ${escapeHtml(e.name)}" alt="${escapeHtml(e.name)}" />`
       )
       .join('');
 
@@ -63,7 +67,7 @@ export class HudView {
           <div class="hud-status-box">
             <div class="hud-lv-row">
               <span>${escapeHtml(me.name)} Lv.${me.level}</span>
-              <span style="color:#fde047;">📦 ${me.pendingChests.length}</span>
+              <span style="color:#fde047;">🪙${me.gold}G 📦${me.pendingChests.length}</span>
             </div>
             <div class="bar-track"><div class="bar-fill-hp" style="width:${hpPct.toFixed(1)}%"></div></div>
             <div class="hud-bar-text">
@@ -78,6 +82,7 @@ export class HudView {
 
         <div class="hud-center-badge">
           <span>B${floor}F <small style="font-weight:500;color:#cbd5e1;">${escapeHtml(getBiomeLabel(biome))}</small></span>
+          <span class="hud-wave-pill">W${waveCount} <small>(${nextWaveSec}s)</small></span>
           <button type="button" class="hud-mini-btn" data-hud="mute">${muted ? '🔇' : '🔊'}</button>
           <button type="button" class="hud-mini-btn" data-hud="touch" title="タッチUI切替">${forceTouch ? '📱ON' : '📱'}</button>
           <button type="button" class="hud-mini-btn" data-hud="quit">中断</button>
@@ -85,7 +90,7 @@ export class HudView {
       </div>
 
       <div class="hud-pc-hint">
-        移動: WASD/矢印 ｜ 攻撃: Space/J ｜ スキル(${escapeHtml(me.equipment.weapon.skillName ?? '')}): K/Shift ｜ 回避: L/C ｜ やくそう: E/H
+        移動: WASD/矢印 ｜ 攻撃・スキル: フルオート（2武器同時） ｜ やくそう: Space/E/H
       </div>
     `;
 

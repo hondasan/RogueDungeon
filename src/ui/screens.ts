@@ -1,4 +1,13 @@
-import type { EquipSlot, EquipmentItem, PlayerEquipment, PlayerState } from '../game/types';
+import { RARITY_META, calcPlayerStats } from '../data/equipment';
+import { getPassiveDef } from '../data/passives';
+import type {
+  EquipSlot,
+  EquipmentItem,
+  PassiveId,
+  PlayerEquipment,
+  PlayerState,
+  WeaponSlotTarget
+} from '../game/types';
 import type { GameRecords } from '../storage/records';
 import { escapeHtml } from './hud';
 
@@ -9,10 +18,14 @@ const SLOT_LABEL: Record<EquipSlot, string> = {
   accessory: 'そうしょく'
 };
 
-function getCurrentForSlot(eq: PlayerEquipment, slot: EquipSlot): EquipmentItem | null {
+function getCurrentForSlot(
+  eq: PlayerEquipment,
+  slot: EquipSlot,
+  weaponTarget: WeaponSlotTarget = 'mainWeapon'
+): EquipmentItem | null {
   switch (slot) {
     case 'weapon':
-      return eq.weapon;
+      return weaponTarget === 'subWeapon' ? eq.subWeapon : eq.mainWeapon;
     case 'armor':
       return eq.armor;
     case 'shield':
@@ -37,9 +50,11 @@ function renderDiffTag(label: string, nextVal: number, curVal: number, suffix = 
 export function renderEquipmentCard(
   item: EquipmentItem,
   compareAgainst: PlayerEquipment | null,
-  actionHtml = ''
+  actionHtml = '',
+  weaponTarget: WeaponSlotTarget = 'mainWeapon'
 ): string {
-  const cur = compareAgainst ? getCurrentForSlot(compareAgainst, item.slot) : null;
+  const meta = RARITY_META[item.rarity];
+  const cur = compareAgainst ? getCurrentForSlot(compareAgainst, item.slot, weaponTarget) : null;
   const curAtk = cur?.atkBonus ?? 0;
   const curDef = cur?.defBonus ?? 0;
   const curHp = cur?.hpBonus ?? 0;
@@ -48,11 +63,11 @@ export function renderEquipmentCard(
 
   const diffs = compareAgainst
     ? [
-        renderDiffTag('こうげき', item.atkBonus, curAtk),
-        renderDiffTag('しゅび', item.defBonus, curDef),
+        renderDiffTag('攻', item.atkBonus, curAtk),
+        renderDiffTag('守', item.defBonus, curDef),
         renderDiffTag('HP', item.hpBonus, curHp),
-        renderDiffTag('すばやさ', Math.round(item.spdBonus * 100), curSpd, '%'),
-        renderDiffTag('かいしん', Math.round(item.critBonus * 100), curCrit, '%')
+        renderDiffTag('速', Math.round(item.spdBonus * 100), curSpd, '%'),
+        renderDiffTag('会心', Math.round(item.critBonus * 100), curCrit, '%')
       ]
         .filter(Boolean)
         .join('')
@@ -66,18 +81,81 @@ export function renderEquipmentCard(
         .filter(Boolean)
         .join('');
 
+  const affixHtml =
+    item.affixes.length > 0
+      ? `<div class="affix-list">${item.affixes
+          .map((a) => `<span class="affix-pill">${escapeHtml(a.label)}</span>`)
+          .join('')}</div>`
+      : '';
+
   return `
-    <div class="equip-card rarity-${item.rarity}">
+    <div class="equip-card ${meta.cssClass}">
       <div class="equip-card-head">
         <img class="equip-icon" src="./assets/${item.icon}" alt="${escapeHtml(item.name)}" />
-        <div>
-          <div class="equip-slot-badge">${SLOT_LABEL[item.slot]}</div>
-          <div class="equip-name">${escapeHtml(item.name)}</div>
+        <div style="flex:1;min-width:0;">
+          <div class="equip-slot-badge">
+            <span>${SLOT_LABEL[item.slot]}</span>
+            <span style="color:#fde047;">売値 ${item.sellPrice}G</span>
+          </div>
+          <div class="equip-name">
+            <span class="rarity-badge">${meta.label}</span>${escapeHtml(item.name)}
+          </div>
         </div>
       </div>
       <div class="equip-desc">${escapeHtml(item.description)}</div>
+      ${affixHtml}
       <div class="diff-tags">${diffs}</div>
       ${actionHtml}
+    </div>
+  `;
+}
+
+function renderPlayerStatusPanel(p: PlayerState, isMe: boolean): string {
+  const stats = calcPlayerStats(p.level, p.equipment, p.passives);
+  const passiveEntries = Object.entries(p.passives).filter(([, lv]) => lv > 0);
+  const passiveTags =
+    passiveEntries.length > 0
+      ? passiveEntries
+          .map(([id, lv]) => {
+            const def = getPassiveDef(id as PassiveId);
+            return `<span class="affix-pill">${escapeHtml(def.name)} Lv.${lv}</span>`;
+          })
+          .join('')
+      : '<span style="font-size:11px;color:#94a3b8;">パッシブ未取得</span>';
+
+  const equipLine = isMe
+    ? ''
+    : `<div style="margin-top:6px;font-size:11px;color:#cbd5e1;line-height:1.45;">
+        主: [${RARITY_META[p.equipment.mainWeapon.rarity].label}] ${escapeHtml(p.equipment.mainWeapon.name)} ／
+        副: ${p.equipment.subWeapon ? `[${RARITY_META[p.equipment.subWeapon.rarity].label}] ${escapeHtml(p.equipment.subWeapon.name)}` : 'なし'}<br/>
+        鎧: ${p.equipment.armor ? escapeHtml(p.equipment.armor.name) : 'なし'} ／
+        盾: ${p.equipment.shield ? escapeHtml(p.equipment.shield.name) : 'なし'} ／
+        装飾: ${p.equipment.accessory ? escapeHtml(p.equipment.accessory.name) : 'なし'}
+      </div>`;
+
+  return `
+    <div class="camp-stat-panel ${isMe ? '' : 'ally'}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <div style="font-weight:900;font-size:14px;color:${p.colorIndex === 1 ? '#93c5fd' : '#fca5a5'};">
+          ${escapeHtml(p.name)} ${isMe ? '(あなた)' : '(なかま)'} Lv.${p.level}
+        </div>
+        <div style="font-size:12px;font-weight:800;color:#fde047;">
+          🪙 ${p.gold}G ｜ 薬 ${p.potions}/${p.maxPotions}
+          ${isMe ? '' : `<span class="status-pill ${p.campReady ? 'ok' : ''}" style="margin:0 0 0 6px;">${p.campReady ? '準備OK' : '支度中'}</span>`}
+        </div>
+      </div>
+
+      <div class="stat-kv-grid">
+        <div class="stat-kv">HP<b>${Math.ceil(p.hp)} / ${stats.maxHp}</b></div>
+        <div class="stat-kv">メイン攻撃<b>${stats.atk}</b></div>
+        <div class="stat-kv">サブ攻撃<b>${p.equipment.subWeapon ? stats.subAtk : '---'}</b></div>
+        <div class="stat-kv">守備 / 軽減<b>${stats.def} / ${Math.round(stats.dmgReduce * 100)}%</b></div>
+        <div class="stat-kv">移動 / 攻速<b>${stats.moveSpeed} / x${stats.attackSpeedMul}</b></div>
+        <div class="stat-kv">範囲 / 回心<b>x${stats.rangeMul} / ${Math.round(stats.critChance * 100)}%</b></div>
+      </div>
+
+      <div class="affix-list" style="margin-top:6px;">${passiveTags}</div>
+      ${equipLine}
     </div>
   `;
 }
@@ -100,9 +178,9 @@ export function renderTitleScreen(
     <div class="screen-backdrop" style="background-image: linear-gradient(rgba(12,9,18,0.55), rgba(12,9,18,0.86)), url('./assets/title_bg.png');">
       <div class="dq-panel">
         <div class="title-header">
-          <div class="game-badge">2Dリアルタイム協力ローグライク</div>
+          <div class="game-badge">Ver 2.0 フルオート2武器サバイバー×ローグライク</div>
           <h1 class="game-title">エンドレス・ダンジョン・クエスト</h1>
-          <p class="game-subtitle">自動生成ダンジョンに挑め！毎回Lv1・出発ガチャ＆キャンプ装備厳選！</p>
+          <p class="game-subtitle">2本の武器で自動コンボ！N〜伝説の装備厳選＆パッシブ強化で深淵へ挑め！</p>
         </div>
 
         <div class="record-row">
@@ -131,8 +209,9 @@ export function renderTitleScreen(
         </div>
 
         <div class="controls-guide">
-          <b>遊び方：</b>オートエイム標準搭載！PCは <b>WASD/矢印</b> で移動・<b>Space/J</b> で攻撃・<b>K/Shift</b> で武器スキル・<b>L/C</b> で回避・<b>E/H</b> でやくそう。iPad/スマホは仮想ジョイスティック＆ボタンで直感操作！<br/>
-          <b>協力ルール：</b>宝箱は完全個別ドロップで取り合いなし。倒れても相方が近づけば蘇生できる！
+          <b>遊び方：</b>攻撃・スキルは<b>完全フルオート</b>（メイン＆サブ武器2本同時発動）！<br/>
+          PCは <b>WASD/矢印</b> で移動・<b>Space/E/H</b> でやくそう。スマホは仮想ジョイスティック＋回復ボタン1個！<br/>
+          長居すると15秒ごとに増援が押し寄せる！2人協力時は<b>どちらか1人が階段に乗れば即キャンプへ！</b>
         </div>
 
         <div class="settings-bar">
@@ -284,7 +363,7 @@ export function renderGachaScreen(
         <div class="title-header">
           <div class="game-badge">冒険の準備</div>
           <h2 style="margin:4px 0;color:#fef08a;">出発ガチャ（ふくびき）</h2>
-          <p class="game-subtitle">最初の武器を決めて、地下1階へ潜ろう！</p>
+          <p class="game-subtitle">最初の武器を決めて、地下1階へ潜ろう！（レアリティ N〜UR 出現！）</p>
         </div>
 
         <div class="gacha-stage">
@@ -316,8 +395,11 @@ export function renderCampScreen(
   players: PlayerState[],
   localPlayerId: string,
   handlers: {
-    onEquipLoot: (lootId: string) => void;
-    onDiscardLoot: (lootId: string) => void;
+    onEquipItem: (itemUid: string, targetSlot?: WeaponSlotTarget) => void;
+    onUnequipSub: () => void;
+    onSwapWeapons: () => void;
+    onSellAllBag: () => void;
+    onBuyShop: (offerId: string) => void;
     onReady: () => void;
   }
 ): void {
@@ -325,91 +407,160 @@ export function renderCampScreen(
   const me = players.find((p) => p.id === localPlayerId) ?? players[0];
   const ally = players.find((p) => p.id !== me.id);
 
-  const curSlots: Array<{ label: string; item: EquipmentItem | null }> = [
-    { label: '武器', item: me.equipment.weapon },
+  // 1. ステータス表示（自分＋2人時は相方も表示）
+  const statusSectionHtml = `
+    <div class="camp-stats-grid">
+      ${renderPlayerStatusPanel(me, true)}
+      ${ally ? renderPlayerStatusPanel(ally, false) : ''}
+    </div>
+  `;
+
+  // 2. 装備中5枠
+  const curSlots: Array<{ label: string; item: EquipmentItem | null; extraBtn?: string }> = [
+    { label: 'メイン武器', item: me.equipment.mainWeapon },
+    {
+      label: 'サブ武器 (78%)',
+      item: me.equipment.subWeapon,
+      extraBtn: me.equipment.subWeapon
+        ? `<button type="button" class="dq-btn ghost sm" id="btn-swap-weapons" title="メインとサブを入替">⇄入替</button>
+           <button type="button" class="dq-btn ghost sm" id="btn-unequip-sub" title="サブを外す">外す</button>`
+        : ''
+    },
     { label: 'よろい', item: me.equipment.armor },
     { label: 'たて', item: me.equipment.shield },
-    { label: '装飾', item: me.equipment.accessory }
+    { label: 'そうしょく', item: me.equipment.accessory }
   ];
 
   const currentBarHtml = curSlots
-    .map(
-      (s) => `
-      <div class="camp-slot-pill">
-        ${s.item ? `<img src="./assets/${s.item.icon}" alt="" />` : '<span style="width:28px;text-align:center;">—</span>'}
-        <div>
-          <div style="font-size:10px;color:#94a3b8;">${s.label}</div>
-          <div style="font-weight:800;color:#fefce8;">${s.item ? escapeHtml(s.item.name) : 'なし'}</div>
-        </div>
-      </div>
-    `
-    )
-    .join('');
-
-  const lootCardsHtml = me.campLoot
-    .map((loot) => {
-      let actionHtml = '';
-      if (loot.status === 'pending') {
-        actionHtml = `
-          <div class="btn-row" style="margin-top:10px;">
-            <button type="button" class="dq-btn green" style="flex:1;padding:8px 10px;font-size:13px;" data-equip="${loot.lootId}">装備する</button>
-            <button type="button" class="dq-btn ghost" style="padding:8px 12px;font-size:13px;" data-discard="${loot.lootId}">すてる</button>
+    .map((s) => {
+      const rarityBadge = s.item
+        ? `<span class="rarity-badge" style="background:${RARITY_META[s.item.rarity].color};">${RARITY_META[s.item.rarity].label}</span>`
+        : '';
+      return `
+        <div class="camp-slot-pill" style="${s.item ? `border-color:${RARITY_META[s.item.rarity].color};` : ''}">
+          ${s.item ? `<img src="./assets/${s.item.icon}" alt="" />` : '<span style="width:30px;text-align:center;">—</span>'}
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:10px;color:#94a3b8;">${s.label}</div>
+            <div style="font-weight:800;color:#fefce8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              ${rarityBadge}${s.item ? escapeHtml(s.item.name) : 'なし'}
+            </div>
           </div>
-        `;
-      } else if (loot.status === 'equipped') {
-        actionHtml = `<div style="margin-top:8px;color:#4ade80;font-weight:900;font-size:13px;">✔ 装備しました！</div>`;
-      } else {
-        actionHtml = `<div style="margin-top:8px;color:#94a3b8;font-weight:700;font-size:13px;">すてました</div>`;
-      }
-      return renderEquipmentCard(loot.item, me.equipment, actionHtml);
+          ${s.extraBtn ? `<div style="display:flex;gap:4px;">${s.extraBtn}</div>` : ''}
+        </div>
+      `;
     })
     .join('');
 
-  const allyBanner = ally
-    ? `<div style="margin:8px 0;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,0.06);display:flex;justify-content:space-between;align-items:center;font-size:13px;">
-        <span>${escapeHtml(ally.name)}（武器: ${escapeHtml(ally.equipment.weapon.name)}）</span>
-        <span class="status-pill ${ally.campReady ? 'ok' : ''}" style="margin:0;">${ally.campReady ? '準備完了 ✔' : '装備えらび中…'}</span>
-      </div>`
-    : '';
+  // 3. 持ち帰り＆外した装備バッグ（何度でも付け替え直し可）
+  const totalBagGold = me.campBag.reduce((s, it) => s + it.sellPrice, 0);
+  const bagHtml =
+    me.campBag.length > 0
+      ? me.campBag
+          .map((item) => {
+            const actionHtml =
+              item.slot === 'weapon'
+                ? `<div class="btn-row" style="margin-top:8px;">
+                     <button type="button" class="dq-btn green sm" style="flex:1;" data-equip-main="${item.uid}">メインに装備</button>
+                     <button type="button" class="dq-btn blue sm" style="flex:1;" data-equip-sub="${item.uid}">サブに装備</button>
+                   </div>`
+                : `<div class="btn-row" style="margin-top:8px;">
+                     <button type="button" class="dq-btn green sm" style="flex:1;" data-equip-main="${item.uid}">装備する</button>
+                   </div>`;
+            return renderEquipmentCard(item, me.equipment, actionHtml, 'mainWeapon');
+          })
+          .join('')
+      : '<div style="font-size:12px;color:#94a3b8;padding:8px;">バッグは空です（装備中の品はいつでも変更できます）</div>';
+
+  // 4. パッシブ＆回復ショップ
+  const shopHtml = me.campShop
+    .map((offer) => {
+      const canAfford = me.gold >= offer.cost;
+      const isMaxPotion = offer.kind === 'potion' && me.potions >= me.maxPotions;
+      const disabled = offer.purchased || !canAfford || isMaxPotion;
+      const btnText = offer.purchased
+        ? '購入済み'
+        : isMaxPotion
+          ? '所持上限'
+          : `${offer.cost}G で買う`;
+
+      return `
+        <div class="shop-card ${offer.purchased ? 'bought' : ''}">
+          <div>
+            <div style="font-weight:900;font-size:13px;color:#fef08a;">${escapeHtml(offer.name)}</div>
+            <div style="font-size:11px;color:#cbd5e1;margin-top:2px;">${escapeHtml(offer.desc)}</div>
+          </div>
+          <button type="button" class="dq-btn sm ${canAfford && !offer.purchased ? '' : 'ghost'}" data-buy-shop="${offer.offerId}" ${disabled ? 'disabled' : ''}>
+            ${btnText}
+          </button>
+        </div>
+      `;
+    })
+    .join('');
 
   root.innerHTML = `
-    <div class="screen-backdrop" style="background-image: linear-gradient(rgba(12,9,18,0.55), rgba(12,9,18,0.88)), url('./assets/camp_bg.png');">
+    <div class="screen-backdrop" style="background-image: linear-gradient(rgba(12,9,18,0.58), rgba(12,9,18,0.9)), url('./assets/camp_bg.png');">
       <div class="dq-panel wide">
         <div class="title-header">
-          <div class="game-badge">安全な焚き火キャンプ</div>
-          <h2 style="margin:4px 0;color:#fef08a;">B${floor}F クリア！ HPが30%回復した！</h2>
-          <p class="game-subtitle">持ち帰った宝箱を一斉開封！今の装備と見比べて選ぼう（B${floor + 1}Fへ）</p>
+          <div class="game-badge">安全な焚き火キャンプ（B${floor}F → B${floor + 1}F）</div>
+          <h2 style="margin:4px 0;color:#fef08a;">B${floor}F 突破！ HPが20%回復した！</h2>
+          <p class="game-subtitle">何度でも装備を付け替え直しOK！余った装備は自動で売ってパッシブを買おう！</p>
         </div>
 
-        <div style="font-size:12px;font-weight:800;color:#fde047;">▼ 現在の装備（HP ${Math.ceil(me.hp)}/${me.maxHp} ・ やくそう ${me.potions}）</div>
+        <div class="camp-section-title">
+          <span>▼ 冒険者ステータス${ally ? '（自分 ＆ なかま）' : ''}</span>
+        </div>
+        ${statusSectionHtml}
+
+        <div class="camp-section-title">
+          <span>▼ 装備中（5枠・2武器同時オート発動）</span>
+        </div>
         <div class="camp-current-bar">${currentBarHtml}</div>
 
-        ${allyBanner}
+        <div class="camp-section-title">
+          <span>▼ 宝箱＆予備バッグ（${me.campBag.length}個｜出発時に未装備は自動売却）</span>
+          ${
+            me.campBag.length > 0
+              ? `<button id="btn-sell-all-bag" type="button" class="dq-btn sm">未装備をまとめて売却 (+${totalBagGold}G)</button>`
+              : ''
+          }
+        </div>
+        <div class="camp-loot-list">${bagHtml}</div>
 
-        <div style="font-size:12px;font-weight:800;color:#38bdf8;">▼ 宝箱の中身（${me.campLoot.length}個）</div>
-        <div class="camp-loot-list">${lootCardsHtml}</div>
+        <div class="camp-section-title">
+          <span>▼ キャンプ行商（所持ゴールド: 🪙${me.gold}G）</span>
+        </div>
+        <div class="camp-shop-grid">${shopHtml}</div>
 
-        <div style="text-align:center;margin-top:12px;">
+        <div style="text-align:center;margin-top:16px;">
           ${
             me.campReady
               ? `<span class="status-pill ok">準備完了！相方を待っています…</span>`
-              : `<button id="btn-camp-ready" class="dq-btn" type="button">B${floor + 1}F へ出発する！</button>`
+              : `<button id="btn-camp-ready" class="dq-btn green" type="button">
+                   ${me.campBag.length > 0 ? `残りを自動売却(+${totalBagGold}G)して ` : ''}B${floor + 1}F へ出発！
+                 </button>`
           }
         </div>
       </div>
     </div>
   `;
 
-  root.querySelectorAll('[data-equip]').forEach((btn) => {
+  root.querySelector('#btn-swap-weapons')?.addEventListener('click', handlers.onSwapWeapons);
+  root.querySelector('#btn-unequip-sub')?.addEventListener('click', handlers.onUnequipSub);
+  root.querySelector('#btn-sell-all-bag')?.addEventListener('click', handlers.onSellAllBag);
+
+  root.querySelectorAll('[data-equip-main]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = (btn as HTMLElement).dataset.equip!;
-      handlers.onEquipLoot(id);
+      handlers.onEquipItem((btn as HTMLElement).dataset.equipMain!, 'mainWeapon');
     });
   });
-  root.querySelectorAll('[data-discard]').forEach((btn) => {
+  root.querySelectorAll('[data-equip-sub]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = (btn as HTMLElement).dataset.discard!;
-      handlers.onDiscardLoot(id);
+      handlers.onEquipItem((btn as HTMLElement).dataset.equipSub!, 'subWeapon');
+    });
+  });
+  root.querySelectorAll('[data-buy-shop]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      handlers.onBuyShop((btn as HTMLElement).dataset.buyShop!);
     });
   });
   root.querySelector('#btn-camp-ready')?.addEventListener('click', handlers.onReady);
@@ -428,21 +579,23 @@ export function renderGameOverScreen(
 ): void {
   root.classList.add('interactive');
   const summaryHtml = players
-    .map(
-      (p) => `
-      <div class="equip-card" style="margin-bottom:8px;">
-        <div style="font-weight:900;color:${p.colorIndex === 1 ? '#93c5fd' : '#fca5a5'};margin-bottom:4px;">
-          ${escapeHtml(p.name)}（Lv.${p.level} / 撃破数 ${p.kills}）
+    .map((p) => {
+      const passiveCount = Object.values(p.passives).reduce((a, b) => a + b, 0);
+      return `
+        <div class="equip-card" style="margin-bottom:8px;">
+          <div style="font-weight:900;color:${p.colorIndex === 1 ? '#93c5fd' : '#fca5a5'};margin-bottom:4px;">
+            ${escapeHtml(p.name)}（Lv.${p.level} / 撃破 ${p.kills}体 / 所持 ${p.gold}G / パッシブ ${passiveCount}個）
+          </div>
+          <div style="font-size:12px;color:#cbd5e1;line-height:1.5;">
+            主武器: [${RARITY_META[p.equipment.mainWeapon.rarity].label}] ${escapeHtml(p.equipment.mainWeapon.name)} ／
+            副武器: ${p.equipment.subWeapon ? `[${RARITY_META[p.equipment.subWeapon.rarity].label}] ${escapeHtml(p.equipment.subWeapon.name)}` : 'なし'}<br/>
+            鎧: ${p.equipment.armor ? `[${RARITY_META[p.equipment.armor.rarity].label}] ${escapeHtml(p.equipment.armor.name)}` : 'なし'} ／
+            盾: ${p.equipment.shield ? `[${RARITY_META[p.equipment.shield.rarity].label}] ${escapeHtml(p.equipment.shield.name)}` : 'なし'} ／
+            装飾: ${p.equipment.accessory ? `[${RARITY_META[p.equipment.accessory.rarity].label}] ${escapeHtml(p.equipment.accessory.name)}` : 'なし'}
+          </div>
         </div>
-        <div style="font-size:12px;color:#cbd5e1;">
-          武器: ${escapeHtml(p.equipment.weapon.name)} ／
-          鎧: ${escapeHtml(p.equipment.armor?.name ?? 'なし')} ／
-          盾: ${escapeHtml(p.equipment.shield?.name ?? 'なし')} ／
-          装飾: ${escapeHtml(p.equipment.accessory?.name ?? 'なし')}
-        </div>
-      </div>
-    `
-    )
+      `;
+    })
     .join('');
 
   root.innerHTML = `

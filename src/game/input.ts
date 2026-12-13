@@ -4,9 +4,6 @@ export class InputManager {
   private keys = new Set<string>();
   private touchMoveX = 0;
   private touchMoveY = 0;
-  private touchAttack = false;
-  private touchSkill = false;
-  private touchDash = false;
   private touchHeal = false;
 
   private joyPointerId: number | null = null;
@@ -14,10 +11,6 @@ export class InputManager {
   private joyOriginY = 0;
   private joyBaseEl!: HTMLElement;
   private joyKnobEl!: HTMLElement;
-
-  private skillBtnEl!: HTMLElement;
-  private skillCdEl!: HTMLElement;
-  private dashCdEl!: HTMLElement;
   private potionCountEl!: HTMLElement;
 
   private forceTouch = false;
@@ -42,9 +35,6 @@ export class InputManager {
     if (!show) {
       this.touchMoveX = 0;
       this.touchMoveY = 0;
-      this.touchAttack = false;
-      this.touchSkill = false;
-      this.touchDash = false;
       this.touchHeal = false;
       this.joyPointerId = null;
     }
@@ -52,18 +42,6 @@ export class InputManager {
 
   public updateButtonVisuals(player: PlayerState | undefined): void {
     if (!player) return;
-    if (this.skillCdEl) {
-      if (player.skillTimer > 0) {
-        this.skillCdEl.textContent = player.skillTimer.toFixed(1);
-        this.skillBtnEl.classList.add('on-cooldown');
-      } else {
-        this.skillCdEl.textContent = '';
-        this.skillBtnEl.classList.remove('on-cooldown');
-      }
-    }
-    if (this.dashCdEl) {
-      this.dashCdEl.textContent = player.dashCooldown > 0 ? player.dashCooldown.toFixed(1) : '';
-    }
     if (this.potionCountEl) {
       this.potionCountEl.textContent = String(player.potions);
     }
@@ -83,20 +61,9 @@ export class InputManager {
     return {
       moveX,
       moveY,
-      attack:
-        this.touchAttack ||
-        this.keys.has('KeyJ') ||
-        this.keys.has('KeyZ') ||
-        this.keys.has('Space'),
-      skill:
-        this.touchSkill ||
-        this.keys.has('KeyK') ||
-        this.keys.has('KeyX') ||
-        this.keys.has('ShiftLeft') ||
-        this.keys.has('ShiftRight'),
-      dash: this.touchDash || this.keys.has('KeyL') || this.keys.has('KeyC'),
       heal:
         this.touchHeal ||
+        this.keys.has('Space') ||
         this.keys.has('KeyE') ||
         this.keys.has('KeyQ') ||
         this.keys.has('KeyH')
@@ -116,6 +83,7 @@ export class InputManager {
   }
 
   private buildTouchControls(): void {
+    // 攻撃＆スキルは完全オート、回避もなしのため右下はやくそうボタン1つのみ！
     this.touchLayer.innerHTML = `
       <div class="touch-zone-left">
         <div class="joy-base hidden">
@@ -124,20 +92,9 @@ export class InputManager {
         <div class="joy-hint">ドラッグで移動</div>
       </div>
       <div class="touch-zone-right">
-        <button type="button" class="tbtn tbtn-heal" data-btn="heal">
-          <span class="tbtn-label">回復</span>
+        <button type="button" class="tbtn tbtn-heal-single" data-btn="heal">
+          <span class="tbtn-label">やくそう</span>
           <span class="tbtn-badge" id="touch-potion-count">2</span>
-        </button>
-        <button type="button" class="tbtn tbtn-dash" data-btn="dash">
-          <span class="tbtn-label">回避</span>
-          <span class="tbtn-cd" id="touch-dash-cd"></span>
-        </button>
-        <button type="button" class="tbtn tbtn-skill" data-btn="skill">
-          <span class="tbtn-label">スキル</span>
-          <span class="tbtn-cd" id="touch-skill-cd"></span>
-        </button>
-        <button type="button" class="tbtn tbtn-attack" data-btn="attack">
-          <span class="tbtn-label">こうげき</span>
         </button>
       </div>
     `;
@@ -145,9 +102,6 @@ export class InputManager {
     const leftZone = this.touchLayer.querySelector('.touch-zone-left') as HTMLElement;
     this.joyBaseEl = this.touchLayer.querySelector('.joy-base') as HTMLElement;
     this.joyKnobEl = this.touchLayer.querySelector('.joy-knob') as HTMLElement;
-    this.skillBtnEl = this.touchLayer.querySelector('[data-btn="skill"]') as HTMLElement;
-    this.skillCdEl = this.touchLayer.querySelector('#touch-skill-cd') as HTMLElement;
-    this.dashCdEl = this.touchLayer.querySelector('#touch-dash-cd') as HTMLElement;
     this.potionCountEl = this.touchLayer.querySelector('#touch-potion-count') as HTMLElement;
 
     const maxR = 46;
@@ -193,29 +147,19 @@ export class InputManager {
     leftZone.addEventListener('pointerup', releaseJoy);
     leftZone.addEventListener('pointercancel', releaseJoy);
 
-    const bindActionBtn = (
-      selector: string,
-      setter: (active: boolean) => void
-    ) => {
-      const btn = this.touchLayer.querySelector(selector) as HTMLElement;
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        btn.setPointerCapture(e.pointerId);
-        btn.classList.add('pressed');
-        setter(true);
-      });
-      const off = (e: PointerEvent) => {
-        e.preventDefault();
-        btn.classList.remove('pressed');
-        setter(false);
-      };
-      btn.addEventListener('pointerup', off);
-      btn.addEventListener('pointercancel', off);
+    const healBtn = this.touchLayer.querySelector('[data-btn="heal"]') as HTMLElement;
+    healBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      healBtn.setPointerCapture(e.pointerId);
+      healBtn.classList.add('pressed');
+      this.touchHeal = true;
+    });
+    const off = (e: PointerEvent) => {
+      e.preventDefault();
+      healBtn.classList.remove('pressed');
+      this.touchHeal = false;
     };
-
-    bindActionBtn('[data-btn="attack"]', (v) => (this.touchAttack = v));
-    bindActionBtn('[data-btn="skill"]', (v) => (this.touchSkill = v));
-    bindActionBtn('[data-btn="dash"]', (v) => (this.touchDash = v));
-    bindActionBtn('[data-btn="heal"]', (v) => (this.touchHeal = v));
+    healBtn.addEventListener('pointerup', off);
+    healBtn.addEventListener('pointercancel', off);
   }
 }

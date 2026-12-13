@@ -1,3 +1,4 @@
+import { calcPlayerStats } from '../data/equipment';
 import type {
   BiomeType,
   ChestRarity,
@@ -16,17 +17,32 @@ const ASSET_NAMES = [
   'enemy_skeleton.png',
   'enemy_golem.png',
   'enemy_dragon.png',
+  'enemy_mushroom.png',
+  'enemy_bomb.png',
+  'enemy_orc.png',
+  'enemy_wizard.png',
+  'enemy_slime_knight.png',
+  'enemy_mimic.png',
+  'enemy_gargoyle.png',
+  'enemy_reaper.png',
   'chest_wood.png',
   'chest_silver.png',
   'chest_gold.png',
   'stairs.png',
   'potion.png',
+  'coin.png',
   'icon_sword.png',
   'icon_axe.png',
+  'icon_spear.png',
+  'icon_whip.png',
   'icon_staff.png',
+  'icon_ice_staff.png',
+  'icon_thunder_staff.png',
   'icon_holy_staff.png',
   'icon_bow.png',
   'icon_claw.png',
+  'icon_orb.png',
+  'icon_bomb.png',
   'icon_armor.png',
   'icon_shield.png',
   'icon_accessory.png',
@@ -144,7 +160,6 @@ export class GameRenderer {
       }
     }
 
-    // 画面クリア（ダンジョン外の闇）
     ctx.fillStyle = this.getBiomeVoidColor(floorData.biome);
     ctx.fillRect(0, 0, viewW, viewH);
 
@@ -154,7 +169,6 @@ export class GameRenderer {
     ctx.save();
     ctx.translate(offsetX, offsetY);
 
-    // 可視タイル範囲のみ描画
     const ts = floorData.tileSize;
     const minTx = Math.max(0, Math.floor((this.camX - viewW / 2) / ts) - 1);
     const maxTx = Math.min(floorData.width - 1, Math.ceil((this.camX + viewW / 2) / ts) + 1);
@@ -182,10 +196,24 @@ export class GameRenderer {
       }
     }
 
-    // 階段描画
-    this.drawStairs(ctx, floorData, snapshot.stairsCountdown, nowSec);
+    // 毒沼・炎上床（HazardZone）
+    for (const hz of snapshot.hazards) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.55, (hz.life / hz.maxLife) * 0.65);
+      ctx.fillStyle = hz.kind === 'poison' ? '#9333ea' : '#f97316';
+      ctx.beginPath();
+      ctx.arc(hz.x, hz.y, hz.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = hz.kind === 'poison' ? '#d8b4fe' : '#fde047';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
 
-    // マップ配置の個別宝箱（自分未回収分のみ表示）
+    // 階段描画
+    this.drawStairs(ctx, floorData, nowSec);
+
+    // マップ宝箱
     for (const ch of snapshot.chests) {
       if (ch.collectedBy.includes(localPlayerId)) continue;
       const tx = Math.floor(ch.x / ts);
@@ -194,16 +222,27 @@ export class GameRenderer {
       this.drawChest(ctx, ch.x, ch.y, ch.rarity, nowSec);
     }
 
-    // 敵ドロップ（自分専用宝箱 or 共有やくそう）
+    // ドロップ（個別宝箱・コイン・やくそう）
     for (const d of snapshot.drops) {
       if (d.ownerId && d.ownerId !== localPlayerId) continue;
       if (d.kind === 'chest' && d.rarity) {
         this.drawChest(ctx, d.x, d.y, d.rarity, nowSec);
+      } else if (d.kind === 'coin') {
+        const bob = Math.sin(nowSec * 6 + d.x) * 2.5;
+        const img = this.assets.get('coin.png');
+        if (img) {
+          ctx.drawImage(img, d.x - 11, d.y - 11 + bob, 22, 22);
+        } else {
+          ctx.fillStyle = '#eab308';
+          ctx.beginPath();
+          ctx.arc(d.x, d.y + bob, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (d.kind === 'potion') {
         const bob = Math.sin(nowSec * 5 + d.x) * 3;
         const img = this.assets.get('potion.png');
         if (img) {
-          ctx.drawImage(img, d.x - 16, d.y - 16 + bob, 32, 32);
+          ctx.drawImage(img, d.x - 15, d.y - 15 + bob, 30, 30);
         } else {
           ctx.fillStyle = '#22c55e';
           ctx.beginPath();
@@ -222,19 +261,44 @@ export class GameRenderer {
         ctx.lineWidth = 2.5;
         ctx.setLineDash([6, 4]);
         ctx.beginPath();
-        ctx.arc(
-          target.x,
-          target.y + 4,
-          target.radius + 7 + Math.sin(nowSec * 8) * 2,
-          0,
-          Math.PI * 2
-        );
+        ctx.arc(target.x, target.y + 4, target.radius + 7 + Math.sin(nowSec * 8) * 2, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
     }
 
-    // エフェクト（床系：heal_area, explosion, ring）
+    // 敵の赤い攻撃予兆（ばくだんいわ自爆円 / オーク突進ライン）
+    for (const e of snapshot.enemies) {
+      if (e.telegraphType === 'explode' && e.telegraphMax) {
+        const prog = 1 - Math.max(0, e.telegraphTimer) / e.telegraphMax;
+        ctx.save();
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.2)';
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 105, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.45)';
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 105 * prog, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (e.telegraphType === 'charge' && e.telegraphAngle !== undefined) {
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.rotate(e.telegraphAngle);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.32)';
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2;
+        ctx.fillRect(0, -16, 175, 32);
+        ctx.strokeRect(0, -16, 175, 32);
+        ctx.restore();
+      }
+    }
+
+    // 床系エフェクト
     for (const fx of snapshot.effects) {
       const progress = 1 - fx.life / fx.maxLife;
       ctx.save();
@@ -275,15 +339,16 @@ export class GameRenderer {
       ) {
         continue;
       }
-      this.drawEnemy(ctx, enemy);
+      this.drawEnemy(ctx, enemy, nowSec);
     }
 
-    // プレイヤー描画
+    // プレイヤー & 衛星オーブ描画
     for (const p of snapshot.players) {
-      this.drawPlayer(ctx, p, p.id === localPlayerId, nowSec);
+      this.drawPlayer(ctx, p, nowSec);
+      this.drawPlayerOrbs(ctx, p);
     }
 
-    // 斬撃エフェクト描画
+    // 斬撃・突きエフェクト
     for (const fx of snapshot.effects) {
       if (fx.kind === 'slash') {
         ctx.save();
@@ -296,6 +361,19 @@ export class GameRenderer {
         ctx.arc(fx.x, fx.y, fx.radius * 0.78, fx.angle - span / 2, fx.angle + span / 2);
         ctx.stroke();
         ctx.restore();
+      } else if (fx.kind === 'thrust') {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, fx.life / fx.maxLife);
+        ctx.translate(fx.x, fx.y);
+        ctx.rotate(fx.angle);
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(12, 0);
+        ctx.lineTo(fx.radius, 0);
+        ctx.stroke();
+        ctx.restore();
       } else if (fx.kind === 'hit') {
         ctx.save();
         ctx.globalAlpha = Math.max(0, fx.life / fx.maxLife);
@@ -305,6 +383,28 @@ export class GameRenderer {
         ctx.fill();
         ctx.restore();
       }
+    }
+
+    // チェインライトニング描画
+    for (const bolt of snapshot.lightnings) {
+      if (bolt.points.length < 2) continue;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, bolt.life / bolt.maxLife);
+      ctx.strokeStyle = bolt.color;
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bolt.points[0].x, bolt.points[0].y);
+      for (let i = 1; i < bolt.points.length; i++) {
+        const prev = bolt.points[i - 1];
+        const cur = bolt.points[i];
+        const midX = (prev.x + cur.x) / 2 + Math.sin(nowSec * 60 + i) * 10;
+        const midY = (prev.y + cur.y) / 2 + Math.cos(nowSec * 60 + i) * 10;
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(cur.x, cur.y);
+      }
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 弾描画
@@ -356,9 +456,9 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    ctx.restore(); // world transform end
+    ctx.restore();
 
-    // 2人時：相方が画面外にいる場合の方向矢印インジケーター
+    // 相方が画面外にいる場合の方位インジケーター
     if (localPlayer && snapshot.players.length > 1) {
       const ally = snapshot.players.find((p) => p.id !== localPlayer.id);
       if (ally) {
@@ -390,18 +490,38 @@ export class GameRenderer {
       }
     }
 
-    // 右上ミニマップ描画
     this.drawMinimap(ctx, viewW, floorData, snapshot, localPlayerId);
-
     ctx.restore();
   }
 
-  private drawStairs(
-    ctx: CanvasRenderingContext2D,
-    floorData: FloorData,
-    countdown: number | null,
-    nowSec: number
-  ): void {
+  private drawPlayerOrbs(ctx: CanvasRenderingContext2D, p: PlayerState): void {
+    const hasMainOrb = p.equipment.mainWeapon.weaponCategory === 'orb';
+    const hasSubOrb = p.equipment.subWeapon?.weaponCategory === 'orb';
+    if ((!hasMainOrb && !hasSubOrb) || p.downed) return;
+
+    const stats = calcPlayerStats(p.level, p.equipment, p.passives);
+    const weapon = hasMainOrb ? p.equipment.mainWeapon : p.equipment.subWeapon!;
+    const baseCount = Math.min(4, 2 + Math.floor((weapon.tier - 1) / 2)) + stats.extraProj;
+    const orbCount = p.orbBurstTimer > 0 ? baseCount + 3 : baseCount;
+    const orbitR = 66 * stats.rangeMul;
+
+    ctx.save();
+    for (let i = 0; i < orbCount; i++) {
+      const ang = p.orbAngle + (Math.PI * 2 * i) / orbCount;
+      const ox = p.x + Math.cos(ang) * orbitR;
+      const oy = p.y + Math.sin(ang) * orbitR;
+      ctx.fillStyle = p.orbBurstTimer > 0 ? '#fde047' : '#a855f7';
+      ctx.strokeStyle = '#fefce8';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(ox, oy, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawStairs(ctx: CanvasRenderingContext2D, floorData: FloorData, nowSec: number): void {
     const sx = floorData.stairsPoint.x;
     const sy = floorData.stairsPoint.y;
     const tx = Math.floor(sx / floorData.tileSize);
@@ -416,26 +536,13 @@ export class GameRenderer {
       ctx.fillRect(sx - 18, sy - 18, 36, 36);
     }
 
-    // 階段の光輪
     ctx.save();
-    ctx.strokeStyle = countdown !== null ? '#4ade80' : '#fbbf24';
+    ctx.strokeStyle = '#fbbf24';
     ctx.lineWidth = 2.5;
     ctx.globalAlpha = 0.55 + Math.sin(nowSec * 4) * 0.25;
     ctx.beginPath();
     ctx.arc(sx, sy, 26, 0, Math.PI * 2);
     ctx.stroke();
-
-    if (countdown !== null) {
-      ctx.globalAlpha = 1;
-      ctx.font = 'bold 13px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#fef08a';
-      ctx.strokeStyle = '#1c1917';
-      ctx.lineWidth = 3;
-      const text = `あと ${Math.ceil(countdown)}秒`;
-      ctx.strokeText(text, sx, sy - 30);
-      ctx.fillText(text, sx, sy - 30);
-    }
     ctx.restore();
   }
 
@@ -466,12 +573,21 @@ export class GameRenderer {
     }
   }
 
-  private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyState): void {
+  private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyState, nowSec: number): void {
     const bounce = Math.abs(Math.sin(e.walkPhase)) * 3;
     const size = e.radius * 2.5;
 
-    // 影
     ctx.save();
+    if (e.isElite) {
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = 0.65 + Math.sin(nowSec * 6) * 0.25;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.radius + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.beginPath();
     ctx.ellipse(e.x, e.y + e.radius * 0.75, e.radius * 0.85, e.radius * 0.4, 0, 0, Math.PI * 2);
@@ -483,9 +599,7 @@ export class GameRenderer {
       : this.assets.get(spriteName);
 
     if (sprite) {
-      if (e.hitFlashTimer > 0) {
-        ctx.filter = 'brightness(2.2)';
-      }
+      if (e.hitFlashTimer > 0) ctx.filter = 'brightness(2.2)';
       ctx.drawImage(sprite, e.x - size / 2, e.y - size / 2 - bounce, size, size);
       ctx.filter = 'none';
     } else {
@@ -495,7 +609,6 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    // スタンアイコン
     if (e.stunTimer > 0) {
       ctx.fillStyle = '#fde047';
       ctx.font = 'bold 12px sans-serif';
@@ -503,37 +616,29 @@ export class GameRenderer {
       ctx.fillText('★ピヨり★', e.x, e.y - e.radius - 16);
     }
 
-    // HPバー（削れた時または常時小さく表示）
-    if (e.hp < e.maxHp) {
-      const bw = 34;
+    if (e.hp < e.maxHp || e.isElite) {
+      const bw = e.isElite ? 42 : 34;
       const bh = 5;
       const bx = e.x - bw / 2;
       const by = e.y - e.radius - 11;
       ctx.fillStyle = 'rgba(0,0,0,0.7)';
       ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
-      ctx.fillStyle = '#ef4444';
+      ctx.fillStyle = e.isElite ? '#facc15' : '#ef4444';
       ctx.fillRect(bx, by, bw * Math.max(0, e.hp / e.maxHp), bh);
     }
     ctx.restore();
   }
 
-  private drawPlayer(
-    ctx: CanvasRenderingContext2D,
-    p: PlayerState,
-    isLocal: boolean,
-    nowSec: number
-  ): void {
+  private drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerState, nowSec: number): void {
     const moving = Math.hypot(p.vx, p.vy) > 10;
     const bounce = moving ? Math.abs(Math.sin(p.walkPhase)) * 3.5 : 0;
 
     ctx.save();
-    // 影
     ctx.fillStyle = 'rgba(0,0,0,0.34)';
     ctx.beginPath();
     ctx.ellipse(p.x, p.y + 13, 14, 7, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 防御バフオーラ
     if (p.defBuffTimer > 0) {
       ctx.strokeStyle = '#60a5fa';
       ctx.lineWidth = 2.5;
@@ -542,14 +647,8 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // 無敵点滅
-    if (p.invulnTimer > 0 && Math.floor(nowSec * 20) % 2 === 0) {
-      ctx.globalAlpha = 0.45;
-    }
-
-    if (p.downed) {
-      ctx.globalAlpha = 0.55;
-    }
+    if (p.invulnTimer > 0 && Math.floor(nowSec * 20) % 2 === 0) ctx.globalAlpha = 0.45;
+    if (p.downed) ctx.globalAlpha = 0.55;
 
     const img = this.assets.get(`player${p.colorIndex}.png`);
     if (img) {
@@ -562,17 +661,14 @@ export class GameRenderer {
     }
     ctx.globalAlpha = 1;
 
-    // 名前タグ（2人時やローカル識別）
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
     ctx.strokeStyle = '#1c1917';
     ctx.lineWidth = 3;
-    const label = isLocal ? `${p.name}` : `${p.name}`;
-    ctx.strokeText(label, p.x, p.y - 28);
+    ctx.strokeText(p.name, p.x, p.y - 28);
     ctx.fillStyle = p.colorIndex === 1 ? '#93c5fd' : '#fca5a5';
-    ctx.fillText(label, p.x, p.y - 28);
+    ctx.fillText(p.name, p.x, p.y - 28);
 
-    // ダウン時のSOS & 蘇生進捗円
     if (p.downed) {
       ctx.fillStyle = '#ef4444';
       ctx.font = 'bold 13px sans-serif';
@@ -583,13 +679,7 @@ export class GameRenderer {
         ctx.strokeStyle = '#4ade80';
         ctx.lineWidth = 5;
         ctx.beginPath();
-        ctx.arc(
-          p.x,
-          p.y,
-          28,
-          -Math.PI / 2,
-          -Math.PI / 2 + Math.PI * 2 * p.reviveProgress
-        );
+        ctx.arc(p.x, p.y, 28, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.reviveProgress);
         ctx.stroke();
       }
     }
@@ -629,7 +719,6 @@ export class GameRenderer {
       }
     }
 
-    // 階段
     const stx = Math.floor(floorData.stairsPoint.x / floorData.tileSize);
     const sty = Math.floor(floorData.stairsPoint.y / floorData.tileSize);
     if (floorData.explored[sty * floorData.width + stx] === 1) {
@@ -637,7 +726,6 @@ export class GameRenderer {
       ctx.fillRect(mx + stx * scale - 1, my + sty * scale - 1, scale + 2, scale + 2);
     }
 
-    // 未回収宝箱
     for (const ch of snapshot.chests) {
       if (ch.collectedBy.includes(localPlayerId)) continue;
       const cx = Math.floor(ch.x / floorData.tileSize);
@@ -648,7 +736,6 @@ export class GameRenderer {
       }
     }
 
-    // プレイヤー
     for (const p of snapshot.players) {
       const px = (p.x / floorData.tileSize) * scale;
       const py = (p.y / floorData.tileSize) * scale;

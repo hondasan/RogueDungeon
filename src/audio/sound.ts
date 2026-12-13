@@ -40,6 +40,15 @@ class SoundEngine {
       case 'claw':
         this.tone(720, 340, 0.06, 'triangle', 0.1, now);
         break;
+      case 'thunder':
+        this.tone(980, 220, 0.14, 'sawtooth', 0.1, now);
+        break;
+      case 'bomb':
+        this.tone(160, 48, 0.22, 'sawtooth', 0.15, now);
+        break;
+      case 'coin':
+        this.tone(987, 1318, 0.09, 'sine', 0.1, now);
+        break;
       case 'magic':
         this.tone(520, 880, 0.14, 'sine', 0.11, now);
         break;

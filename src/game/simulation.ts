@@ -7,31 +7,33 @@ import {
 } from '../data/equipment';
 import { spawnEnemyForFloor } from '../data/enemies';
 import { rollStartGacha } from '../data/gacha';
+import { rollCampShopOffers } from '../data/passives';
 import { TILE_SIZE, generateDungeon } from './dungeonGenerator';
 import { createRng, type Rng } from './rng';
 import type {
-  CampLootItem,
   ChestRarity,
+  ComputedStats,
   EnemyState,
+  EquipmentItem,
   FloatingText,
   FloorData,
   FloorDrop,
   GamePhase,
+  HazardZone,
+  LightningBolt,
   PlayerEquipment,
   PlayerInput,
   PlayerState,
   ProjectileState,
   SfxEvent,
   SimulationSnapshot,
-  VisualEffect
+  VisualEffect,
+  WeaponSlotTarget
 } from './types';
 
 const EMPTY_INPUT: PlayerInput = {
   moveX: 0,
   moveY: 0,
-  attack: false,
-  skill: false,
-  dash: false,
   heal: false
 };
 
@@ -44,18 +46,23 @@ export class GameSimulation {
   public players: PlayerState[] = [];
   public enemies: EnemyState[] = [];
   public projectiles: ProjectileState[] = [];
+  public hazards: HazardZone[] = [];
+  public lightnings: LightningBolt[] = [];
   public drops: FloorDrop[] = [];
   public effects: VisualEffect[] = [];
   public floatingTexts: FloatingText[] = [];
   public sfxQueue: SfxEvent[] = [];
-  public stairsCountdown: number | null = null;
   public isCoop = false;
+
+  public waveCount = 1;
+  public waveTimer = 15;
 
   private rng: Rng;
   private inputs = new Map<string, PlayerInput>();
   private prevInputs = new Map<string, PlayerInput>();
   private entityCounter = 1;
   private newlyExplored: number[] = [];
+  private orbHitCooldowns = new Map<string, number>();
 
   constructor(
     playerSpecs: Array<{ id: string; name: string; colorIndex: 1 | 2 }>,
@@ -66,14 +73,21 @@ export class GameSimulation {
     this.isCoop = playerSpecs.length > 1;
 
     this.players = playerSpecs.map((spec) => {
-      const defaultWeapon = instantiateEquipment(WEAPON_TEMPLATES[0], 'wood', 0, `init_${spec.id}`);
+      const defaultWeapon = instantiateEquipment(
+        WEAPON_TEMPLATES[0],
+        'N',
+        'wood',
+        [],
+        `init_${spec.id}`
+      );
       const equip: PlayerEquipment = {
-        weapon: defaultWeapon,
+        mainWeapon: defaultWeapon,
+        subWeapon: null,
         armor: null,
         shield: null,
         accessory: null
       };
-      const stats = calcPlayerStats(1, equip);
+      const stats = calcPlayerStats(1, equip, {});
       this.inputs.set(spec.id, { ...EMPTY_INPUT });
       this.prevInputs.set(spec.id, { ...EMPTY_INPUT });
       return {
@@ -94,14 +108,17 @@ export class GameSimulation {
         maxHp: stats.maxHp,
         potions: 2,
         maxPotions: 3,
+        gold: 0,
         equipment: equip,
-        attackTimer: 0,
-        skillTimer: 0,
-        skillMaxCooldown: defaultWeapon.skillCooldown ?? 4.5,
-        dashTimer: 0,
-        dashCooldown: 0,
-        dashDirX: 1,
-        dashDirY: 0,
+        passives: {},
+        mainAttackTimer: 0,
+        mainSkillTimer: 1.5,
+        mainSkillMaxCd: defaultWeapon.skillCooldown ?? 4.6,
+        subAttackTimer: 0,
+        subSkillTimer: 2.0,
+        subSkillMaxCd: 5.0,
+        orbAngle: 0,
+        orbBurstTimer: 0,
         invulnTimer: 0,
         defBuffTimer: 0,
         rosaryUsedFloor: false,
@@ -113,7 +130,9 @@ export class GameSimulation {
         swingTimer: 0,
         swingAngle: 0,
         gachaResult: null,
-        campLoot: [],
+        campBag: [],
+        campShop: [],
+        campSoldGold: 0,
         campReady: false
       };
     });
@@ -127,9 +146,6 @@ export class GameSimulation {
     this.inputs.set(playerId, { ...input });
   }
 
-  /**
-   * 出発ガチャを実行し、全員引き終えたら B1F を開始する
-   */
   public rollGachaForPlayer(playerId: string): PlayerState | null {
     const p = this.players.find((pl) => pl.id === playerId);
     if (!p || p.gachaResult) return p ?? null;
@@ -139,13 +155,19 @@ export class GameSimulation {
     p.gachaResult = result;
 
     for (const item of result.items) {
-      this.equipItem(p, item);
+      if (item.slot === 'weapon') {
+        if (item === result.items[0]) {
+          this.equipItem(p, item, 'mainWeapon');
+        } else {
+          this.equipItem(p, item, 'subWeapon');
+        }
+      } else {
+        this.equipItem(p, item);
+      }
     }
-    const stats = calcPlayerStats(p.level, p.equipment);
+    const stats = calcPlayerStats(p.level, p.equipment, p.passives);
     p.maxHp = stats.maxHp;
     p.hp = stats.maxHp;
-    p.skillMaxCooldown = p.equipment.weapon.skillCooldown ?? 4.5;
-
     return p;
   }
 
@@ -163,12 +185,15 @@ export class GameSimulation {
 
     this.enemies = [];
     this.projectiles = [];
+    this.hazards = [];
+    this.lightnings = [];
     this.drops = [];
     this.effects = [];
     this.floatingTexts = [];
-    this.stairsCountdown = null;
+    this.orbHitCooldowns.clear();
+    this.waveCount = 1;
+    this.waveTimer = 15;
 
-    // プレイヤー配置
     this.players.forEach((p, idx) => {
       const offsetX = this.players.length > 1 ? (idx === 0 ? -22 : 22) : 0;
       p.x = this.floorData.spawnPoint.x + offsetX;
@@ -179,48 +204,71 @@ export class GameSimulation {
       p.reviveProgress = 0;
       p.rosaryUsedFloor = false;
       p.invulnTimer = 1.0;
-      p.dashTimer = 0;
-      p.attackTimer = 0;
-      p.skillTimer = 0;
+      p.mainAttackTimer = 0.2;
+      p.subAttackTimer = 0.35;
+      p.mainSkillTimer = 1.8;
+      p.subSkillTimer = 2.4;
+      p.orbBurstTimer = 0;
       p.campReady = false;
-      p.campLoot = [];
+      p.campBag = [];
+      p.campShop = [];
+      const stats = calcPlayerStats(p.level, p.equipment, p.passives);
+      p.maxHp = stats.maxHp;
+      p.hp = Math.min(p.maxHp, p.hp);
       this.revealAround(p.x, p.y, 4);
     });
 
-    // スタート部屋以外の部屋に敵を配置
+    // サバイバー感が出る初期配置（部屋ごとに3〜5体）
     const rooms = this.floorData.rooms;
     for (let i = 1; i < rooms.length; i++) {
       const r = rooms[i];
-      const baseCount = this.rng.int(2, 3) + Math.min(2, Math.floor((floor - 1) / 3));
+      const baseCount = this.rng.int(3, 4) + Math.min(2, Math.floor((floor - 1) / 2));
       const count = this.isCoop ? baseCount + 1 : baseCount;
       for (let c = 0; c < count; c++) {
         const tx = this.rng.int(r.x + 1, r.x + r.w - 2);
         const ty = this.rng.int(r.y + 1, r.y + r.h - 2);
         const ex = (tx + 0.5) * TILE_SIZE;
         const ey = (ty + 0.5) * TILE_SIZE;
-        this.enemies.push(spawnEnemyForFloor(floor, ex, ey, this.rng, this.players.length));
+        this.enemies.push(spawnEnemyForFloor(floor, ex, ey, this.rng, this.players.length, false));
       }
     }
   }
 
-  public equipItem(p: PlayerState, item: PlayerState['equipment']['weapon']): void {
+  public equipItem(
+    p: PlayerState,
+    item: EquipmentItem,
+    targetSlot: WeaponSlotTarget = 'mainWeapon'
+  ): EquipmentItem | null {
     const prevMax = p.maxHp;
+    let previous: EquipmentItem | null = null;
+
     switch (item.slot) {
       case 'weapon':
-        p.equipment.weapon = item;
-        p.skillMaxCooldown = item.skillCooldown ?? 4.5;
+        if (targetSlot === 'subWeapon') {
+          previous = p.equipment.subWeapon;
+          p.equipment.subWeapon = item;
+          p.subSkillMaxCd = (item.skillCooldown ?? 5.0) * 1.2;
+        } else {
+          previous = p.equipment.mainWeapon;
+          p.equipment.mainWeapon = item;
+          p.mainSkillMaxCd = item.skillCooldown ?? 4.6;
+        }
         break;
       case 'armor':
+        previous = p.equipment.armor;
         p.equipment.armor = item;
         break;
       case 'shield':
+        previous = p.equipment.shield;
         p.equipment.shield = item;
         break;
       case 'accessory':
+        previous = p.equipment.accessory;
         p.equipment.accessory = item;
         break;
     }
-    const stats = calcPlayerStats(p.level, p.equipment);
+
+    const stats = calcPlayerStats(p.level, p.equipment, p.passives);
     p.maxHp = stats.maxHp;
     const diff = stats.maxHp - prevMax;
     if (diff > 0) {
@@ -228,24 +276,98 @@ export class GameSimulation {
     } else {
       p.hp = Math.min(p.maxHp, p.hp);
     }
+    return previous;
   }
 
-  public applyCampAction(
+  /**
+   * キャンプ用：バッグのアイテムを装備し、外れた旧装備をバッグに戻す（何度でも付け替え直し可能）
+   */
+  public equipFromCampBag(
     playerId: string,
-    lootId: string,
-    action: 'equip' | 'discard'
+    itemUid: string,
+    targetSlot: WeaponSlotTarget = 'mainWeapon'
   ): boolean {
     if (this.phase !== 'camp') return false;
     const p = this.players.find((pl) => pl.id === playerId);
     if (!p) return false;
-    const loot = p.campLoot.find((l) => l.lootId === lootId);
-    if (!loot || loot.status !== 'pending') return false;
+    const idx = p.campBag.findIndex((it) => it.uid === itemUid);
+    if (idx === -1) return false;
 
-    if (action === 'equip') {
-      this.equipItem(p, loot.item);
-      loot.status = 'equipped';
-    } else {
-      loot.status = 'discarded';
+    const chosen = p.campBag.splice(idx, 1)[0];
+    const replaced = this.equipItem(p, chosen, targetSlot);
+    if (replaced) {
+      p.campBag.push(replaced);
+    }
+    p.campReady = false;
+    return true;
+  }
+
+  public unequipSubWeapon(playerId: string): boolean {
+    if (this.phase !== 'camp') return false;
+    const p = this.players.find((pl) => pl.id === playerId);
+    if (!p || !p.equipment.subWeapon) return false;
+    const oldSub = p.equipment.subWeapon;
+    p.equipment.subWeapon = null;
+    p.campBag.push(oldSub);
+    const stats = calcPlayerStats(p.level, p.equipment, p.passives);
+    p.maxHp = stats.maxHp;
+    p.hp = Math.min(p.maxHp, p.hp);
+    p.campReady = false;
+    return true;
+  }
+
+  public swapWeaponsInCamp(playerId: string): boolean {
+    if (this.phase !== 'camp') return false;
+    const p = this.players.find((pl) => pl.id === playerId);
+    if (!p || !p.equipment.subWeapon) return false;
+    const tmp = p.equipment.mainWeapon;
+    p.equipment.mainWeapon = p.equipment.subWeapon;
+    p.equipment.subWeapon = tmp;
+    p.mainSkillMaxCd = p.equipment.mainWeapon.skillCooldown ?? 4.6;
+    p.subSkillMaxCd = (p.equipment.subWeapon.skillCooldown ?? 5.0) * 1.2;
+    const stats = calcPlayerStats(p.level, p.equipment, p.passives);
+    p.maxHp = stats.maxHp;
+    p.hp = Math.min(p.maxHp, p.hp);
+    p.campReady = false;
+    return true;
+  }
+
+  public sellAllCampBag(playerId: string): number {
+    if (this.phase !== 'camp') return 0;
+    const p = this.players.find((pl) => pl.id === playerId);
+    if (!p || p.campBag.length === 0) return 0;
+    const earned = p.campBag.reduce((sum, item) => sum + item.sellPrice, 0);
+    p.gold += earned;
+    p.campSoldGold += earned;
+    p.campBag = [];
+    return earned;
+  }
+
+  public buyCampShopOffer(playerId: string, offerId: string): boolean {
+    if (this.phase !== 'camp') return false;
+    const p = this.players.find((pl) => pl.id === playerId);
+    if (!p) return false;
+    const offer = p.campShop.find((o) => o.offerId === offerId);
+    if (!offer || offer.purchased || p.gold < offer.cost) return false;
+
+    if (offer.kind === 'potion' && p.potions >= p.maxPotions) {
+      return false;
+    }
+
+    p.gold -= offer.cost;
+    offer.purchased = true;
+
+    if (offer.kind === 'passive' && offer.passiveId) {
+      p.passives[offer.passiveId] = (p.passives[offer.passiveId] ?? 0) + 1;
+      const stats = calcPlayerStats(p.level, p.equipment, p.passives);
+      const diff = stats.maxHp - p.maxHp;
+      p.maxHp = stats.maxHp;
+      if (diff > 0) p.hp = Math.min(p.maxHp, p.hp + diff);
+    } else if (offer.kind === 'potion') {
+      p.potions = Math.min(p.maxPotions, p.potions + 1);
+    } else if (offer.kind === 'heal') {
+      const heal = Math.round(p.maxHp * 0.5);
+      p.hp = Math.min(p.maxHp, p.hp + heal);
     }
     return true;
   }
@@ -254,10 +376,14 @@ export class GameSimulation {
     if (this.phase !== 'camp') return false;
     const p = this.players.find((pl) => pl.id === playerId);
     if (!p) return false;
-    // 未確認アイテムがあれば自動で破棄扱いにして進める
+
     if (ready) {
-      for (const l of p.campLoot) {
-        if (l.status === 'pending') l.status = 'discarded';
+      // 出発時に未装備のバッグ内アイテムをすべて自動売却してゴールド化
+      if (p.campBag.length > 0) {
+        const earned = p.campBag.reduce((sum, it) => sum + it.sellPrice, 0);
+        p.gold += earned;
+        p.campSoldGold += earned;
+        p.campBag = [];
       }
     }
     p.campReady = ready;
@@ -274,31 +400,81 @@ export class GameSimulation {
     if (this.phase !== 'exploring') return;
     this.tick++;
 
+    this.updateWaveSpawner(dt);
     this.updatePlayers(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
+    this.updateHazards(dt);
     this.updateDrops(dt);
     this.updateEffects(dt);
-    this.checkStairsTransition(dt);
+    this.checkStairsTransition();
     this.checkGameOver();
 
-    // prevInputs 更新
     for (const p of this.players) {
       const cur = this.inputs.get(p.id) ?? EMPTY_INPUT;
       this.prevInputs.set(p.id, { ...cur });
     }
   }
 
+  private updateWaveSpawner(dt: number): void {
+    this.waveTimer -= dt;
+    if (this.waveTimer > 0) return;
+
+    this.waveTimer = 15;
+    this.waveCount += 1;
+
+    const alive = this.players.filter((p) => !p.downed);
+    if (alive.length === 0) return;
+
+    // 全体上限55体を超えない範囲で増援湧き
+    const roomBudget = Math.max(0, 55 - this.enemies.length);
+    const spawnCount = Math.min(roomBudget, Math.min(14, 4 + this.floor + this.waveCount));
+    if (spawnCount <= 0) return;
+
+    const anchor = this.rng.pick(alive);
+    this.pushFloatingText(anchor.x, anchor.y - 44, `増援ウェーブ ${this.waveCount} 到来！`, '#fb923c', 16);
+
+    const floorTiles: Array<{ x: number; y: number }> = [];
+    for (let ty = 1; ty < this.floorData.height - 1; ty++) {
+      for (let tx = 1; tx < this.floorData.width - 1; tx++) {
+        if (this.floorData.tiles[ty * this.floorData.width + tx] !== 1) continue;
+        const wx = (tx + 0.5) * TILE_SIZE;
+        const wy = (ty + 0.5) * TILE_SIZE;
+        const dist = Math.hypot(wx - anchor.x, wy - anchor.y);
+        if (dist >= 270 && dist <= 520) {
+          floorTiles.push({ x: wx, y: wy });
+        }
+      }
+    }
+
+    if (floorTiles.length === 0) return;
+    for (let i = 0; i < spawnCount; i++) {
+      const spot = this.rng.pick(floorTiles);
+      const makeElite = this.waveCount >= 2 && i === 0;
+      this.enemies.push(
+        spawnEnemyForFloor(this.floor, spot.x, spot.y, this.rng, this.players.length, makeElite)
+      );
+    }
+  }
+
   private updatePlayers(dt: number): void {
+    // オーブヒットクールダウン減衰
+    for (const [k, t] of this.orbHitCooldowns.entries()) {
+      if (t - dt <= 0) this.orbHitCooldowns.delete(k);
+      else this.orbHitCooldowns.set(k, t - dt);
+    }
+
     for (const p of this.players) {
-      const stats = calcPlayerStats(p.level, p.equipment);
+      const stats = calcPlayerStats(p.level, p.equipment, p.passives);
       p.maxHp = stats.maxHp;
 
       if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       if (p.defBuffTimer > 0) p.defBuffTimer = Math.max(0, p.defBuffTimer - dt);
-      if (p.attackTimer > 0) p.attackTimer = Math.max(0, p.attackTimer - dt);
-      if (p.skillTimer > 0) p.skillTimer = Math.max(0, p.skillTimer - dt);
-      if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+      if (p.mainAttackTimer > 0) p.mainAttackTimer = Math.max(0, p.mainAttackTimer - dt);
+      if (p.mainSkillTimer > 0) p.mainSkillTimer = Math.max(0, p.mainSkillTimer - dt);
+      if (p.subAttackTimer > 0) p.subAttackTimer = Math.max(0, p.subAttackTimer - dt);
+      if (p.subSkillTimer > 0) p.subSkillTimer = Math.max(0, p.subSkillTimer - dt);
+      if (p.orbBurstTimer > 0) p.orbBurstTimer = Math.max(0, p.orbBurstTimer - dt);
       if (p.swingTimer > 0) p.swingTimer = Math.max(0, p.swingTimer - dt);
 
       if (p.downed) {
@@ -307,7 +483,6 @@ export class GameSimulation {
         continue;
       }
 
-      // 装備リジェネ効果
       if (stats.hpRegen > 0 && p.hp < p.maxHp) {
         p.hp = Math.min(p.maxHp, p.hp + stats.hpRegen * dt);
       }
@@ -315,7 +490,7 @@ export class GameSimulation {
       const input = this.inputs.get(p.id) ?? EMPTY_INPUT;
       const prev = this.prevInputs.get(p.id) ?? EMPTY_INPUT;
 
-      // やくそう使用（エッジトリガー）
+      // やくそう使用
       if (input.heal && !prev.heal && p.potions > 0 && p.hp < p.maxHp) {
         p.potions--;
         const healAmt = Math.max(15, Math.round(p.maxHp * 0.5));
@@ -324,7 +499,6 @@ export class GameSimulation {
         this.pushSfx('potion');
       }
 
-      // 移動ベクトル正規化
       let mx = input.moveX;
       let my = input.moveY;
       const len = Math.hypot(mx, my);
@@ -333,52 +507,16 @@ export class GameSimulation {
         my /= len;
       }
 
-      // 回避ダッシュ開始
-      if (input.dash && !prev.dash && p.dashCooldown <= 0 && p.dashTimer <= 0) {
-        p.dashTimer = 0.22;
-        p.dashCooldown = 2.1;
-        p.invulnTimer = Math.max(p.invulnTimer, 0.26);
-        if (len > 0.1) {
-          p.dashDirX = mx / len;
-          p.dashDirY = my / len;
-        } else {
-          p.dashDirX = Math.cos(p.aimAngle);
-          p.dashDirY = Math.sin(p.aimAngle);
-        }
-        this.effects.push({
-          id: this.nextId('fx'),
-          kind: 'ring',
-          x: p.x,
-          y: p.y,
-          radius: 26,
-          angle: 0,
-          color: '#bae6fd',
-          life: 0.2,
-          maxLife: 0.2
-        });
-      }
-
-      if (p.dashTimer > 0) {
-        p.dashTimer = Math.max(0, p.dashTimer - dt);
-        const dashSpeed = stats.moveSpeed * 2.6;
-        p.vx = p.dashDirX * dashSpeed;
-        p.vy = p.dashDirY * dashSpeed;
-      } else {
-        p.vx = mx * stats.moveSpeed;
-        p.vy = my * stats.moveSpeed;
-        if (len > 0.1) {
-          p.walkPhase += dt * 12;
-        }
-      }
+      p.vx = mx * stats.moveSpeed;
+      p.vy = my * stats.moveSpeed;
+      if (len > 0.1) p.walkPhase += dt * 12;
 
       this.moveCircleWithWallSlide(p, p.vx * dt, p.vy * dt);
       this.revealAround(p.x, p.y, 4);
 
-      // オートエイム（武器射程 + 80px以内の最寄り敵を自動ロック）
-      const weapon = p.equipment.weapon;
-      const aimRange = (weapon.attackRange ?? 90) + 110;
+      // オートエイム（索敵範囲420px内の最寄り生存敵）
       let nearest: EnemyState | null = null;
-      let nearestDist = aimRange;
+      let nearestDist = 420;
       for (const e of this.enemies) {
         const d = Math.hypot(e.x - p.x, e.y - p.y);
         if (d < nearestDist) {
@@ -392,23 +530,41 @@ export class GameSimulation {
         p.aimAngle = Math.atan2(nearest.y - p.y, nearest.x - p.x);
       } else {
         p.targetEnemyId = null;
-        if (len > 0.15) {
-          p.aimAngle = Math.atan2(my, mx);
+        if (len > 0.15) p.aimAngle = Math.atan2(my, mx);
+      }
+
+      // 魔導オーブ常時回転判定（メインまたはサブがorbの場合）
+      const hasMainOrb = p.equipment.mainWeapon.weaponCategory === 'orb';
+      const hasSubOrb = p.equipment.subWeapon?.weaponCategory === 'orb';
+      if (hasMainOrb || hasSubOrb) {
+        const orbSpinSpeed = p.orbBurstTimer > 0 ? 5.6 : 2.9;
+        p.orbAngle = (p.orbAngle + dt * orbSpinSpeed) % (Math.PI * 2);
+        this.updateOrbHits(p, stats, hasMainOrb, hasSubOrb);
+      }
+
+      // フルオート通常攻撃＆オートスキル（索敵内に敵がいれば自動発動！）
+      if (nearest) {
+        const mainRange = (p.equipment.mainWeapon.attackRange ?? 92) * stats.rangeMul + 55;
+        if (p.mainAttackTimer <= 0 && nearestDist <= mainRange) {
+          this.fireWeaponBasic(p, p.equipment.mainWeapon, stats, stats.atk, false);
         }
-      }
+        if (p.mainSkillTimer <= 0 && this.shouldAutoFireSkill(p.equipment.mainWeapon, nearestDist)) {
+          this.fireWeaponSkill(p, p.equipment.mainWeapon, stats, stats.atk, false);
+        }
 
-      // 通常攻撃（押しっぱなし連打対応）
-      if (input.attack && p.attackTimer <= 0 && p.dashTimer <= 0) {
-        this.performBasicAttack(p, stats);
-      }
-
-      // 武器固有スキル
-      if (input.skill && !prev.skill && p.skillTimer <= 0) {
-        this.performWeaponSkill(p, stats);
+        if (p.equipment.subWeapon) {
+          const subRange = (p.equipment.subWeapon.attackRange ?? 92) * stats.rangeMul + 55;
+          if (p.subAttackTimer <= 0 && nearestDist <= subRange) {
+            this.fireWeaponBasic(p, p.equipment.subWeapon, stats, stats.subAtk, true);
+          }
+          if (p.subSkillTimer <= 0 && this.shouldAutoFireSkill(p.equipment.subWeapon, nearestDist)) {
+            this.fireWeaponSkill(p, p.equipment.subWeapon, stats, stats.subAtk, true);
+          }
+        }
       }
     }
 
-    // 2人協力時の蘇生処理
+    // 2人協力時の蘇生
     if (this.players.length > 1) {
       for (const target of this.players) {
         if (!target.downed) {
@@ -419,7 +575,7 @@ export class GameSimulation {
           (other) =>
             other.id !== target.id &&
             !other.downed &&
-            Math.hypot(other.x - target.x, other.y - target.y) <= 76
+            Math.hypot(other.x - target.x, other.y - target.y) <= 78
         );
         if (rescuer) {
           target.reviveProgress = Math.min(1, target.reviveProgress + dt / 2.5);
@@ -438,188 +594,248 @@ export class GameSimulation {
     }
   }
 
-  private performBasicAttack(p: PlayerState, stats: ReturnType<typeof calcPlayerStats>): void {
-    const weapon = p.equipment.weapon;
+  private shouldAutoFireSkill(weapon: EquipmentItem, nearestDist: number): boolean {
+    if (weapon.weaponCategory === 'holy_staff') {
+      return this.players.some((pl) => !pl.downed && pl.hp < pl.maxHp * 0.85);
+    }
+    return nearestDist <= 340;
+  }
+
+  private updateOrbHits(
+    p: PlayerState,
+    stats: ComputedStats,
+    hasMain: boolean,
+    hasSub: boolean
+  ): void {
+    const weapon = hasMain ? p.equipment.mainWeapon : p.equipment.subWeapon!;
+    const atkPower = hasMain ? stats.atk : stats.subAtk;
+    const baseCount = Math.min(4, 2 + Math.floor((weapon.tier - 1) / 2)) + stats.extraProj;
+    const orbCount = p.orbBurstTimer > 0 ? baseCount + 3 : baseCount;
+    const orbitR = 66 * stats.rangeMul;
+
+    for (let i = 0; i < orbCount; i++) {
+      const ang = p.orbAngle + (Math.PI * 2 * i) / orbCount;
+      const ox = p.x + Math.cos(ang) * orbitR;
+      const oy = p.y + Math.sin(ang) * orbitR;
+
+      for (const e of [...this.enemies]) {
+        const key = `${p.id}_${e.id}`;
+        if (this.orbHitCooldowns.has(key)) continue;
+        if (Math.hypot(e.x - ox, e.y - oy) <= e.radius + 14) {
+          this.orbHitCooldowns.set(key, p.orbBurstTimer > 0 ? 0.22 : 0.38);
+          const isCrit = this.rng.chance(stats.critChance);
+          this.damageEnemy(
+            p,
+            e,
+            Math.round(atkPower * (hasMain && hasSub ? 1.15 : 0.92)),
+            isCrit,
+            stats.critDmgMul,
+            stats.lifesteal,
+            stats.killHeal,
+            90,
+            ang + Math.PI / 2
+          );
+        }
+      }
+    }
+  }
+
+  private fireWeaponBasic(
+    p: PlayerState,
+    weapon: EquipmentItem,
+    stats: ComputedStats,
+    atkPower: number,
+    isSub: boolean
+  ): void {
     const cat = weapon.weaponCategory ?? 'sword';
-    const baseCd = weapon.attackCooldown ?? 0.38;
-    p.attackTimer = Math.max(0.14, baseCd / stats.attackSpeedMul);
-    p.swingTimer = 0.18;
-    p.swingAngle = p.aimAngle;
+    const baseCd = (weapon.attackCooldown ?? 0.45) * (isSub ? 1.18 : 1);
+    const cd = Math.max(0.16, baseCd / stats.attackSpeedMul);
+    if (isSub) p.subAttackTimer = cd;
+    else {
+      p.mainAttackTimer = cd;
+      p.swingTimer = 0.16;
+      p.swingAngle = p.aimAngle;
+    }
+
+    if (cat === 'orb') return; // 常時回転オーブで攻撃
 
     const isCrit = this.rng.chance(stats.critChance);
+    const rangeMul = stats.rangeMul;
 
     switch (cat) {
-      case 'sword': {
+      case 'sword':
         this.pushSfx('slash');
-        this.meleeArcDamage(p, stats.atk, p.aimAngle, Math.PI * 0.78, 92, isCrit, 180, '#fef08a');
+        this.meleeArcDamage(p, atkPower, p.aimAngle, Math.PI * 0.78, 92 * rangeMul, isCrit, stats, 175, '#fef08a');
         break;
-      }
-      case 'axe': {
+      case 'axe':
         this.pushSfx('axe');
-        this.meleeArcDamage(
-          p,
-          Math.round(stats.atk * 1.28),
-          p.aimAngle,
-          Math.PI * 0.9,
-          98,
-          isCrit,
-          260,
-          '#fdba74'
-        );
+        this.meleeArcDamage(p, Math.round(atkPower * 1.28), p.aimAngle, Math.PI * 0.9, 98 * rangeMul, isCrit, stats, 250, '#fdba74');
         break;
-      }
-      case 'claw': {
+      case 'spear':
+        this.pushSfx('slash');
+        this.lineThrustDamage(p, Math.round(atkPower * 1.1), p.aimAngle, 158 * rangeMul, 34 * rangeMul, isCrit, stats, '#e2e8f0');
+        break;
+      case 'whip':
+        this.pushSfx('slash');
+        this.meleeArcDamage(p, Math.round(atkPower * 0.94), p.aimAngle, Math.PI * 1.35, 126 * rangeMul, isCrit, stats, 130, '#fbbf24');
+        break;
+      case 'claw':
         this.pushSfx('claw');
-        this.meleeArcDamage(
-          p,
-          Math.round(stats.atk * 0.78),
-          p.aimAngle,
-          Math.PI * 0.65,
-          76,
-          isCrit,
-          95,
-          '#67e8f9'
-        );
+        this.meleeArcDamage(p, Math.round(atkPower * 0.8), p.aimAngle, Math.PI * 0.65, 76 * rangeMul, isCrit, stats, 90, '#67e8f9');
         break;
-      }
       case 'staff': {
         this.pushSfx('magic');
-        this.spawnProjectile(p, 'magic_bolt', p.aimAngle, 390, Math.round(stats.atk * 1.02), isCrit, '#f97316', 1.15, false);
+        const count = 1 + stats.extraProj;
+        for (let i = 0; i < count; i++) {
+          const offset = (i - (count - 1) / 2) * 0.16;
+          this.spawnProjectile(p, 'magic_bolt', p.aimAngle + offset, 390, Math.round(atkPower * 1.02), isCrit, stats, '#f97316', 1.15, false);
+        }
         break;
       }
-      case 'holy_staff': {
+      case 'ice_staff': {
+        this.pushSfx('magic');
+        const count = 1 + stats.extraProj;
+        for (let i = 0; i < count; i++) {
+          const offset = (i - (count - 1) / 2) * 0.16;
+          this.spawnProjectile(p, 'ice_bolt', p.aimAngle + offset, 410, Math.round(atkPower * 0.95), isCrit, stats, '#38bdf8', 1.1, true);
+        }
+        break;
+      }
+      case 'thunder_staff':
+        this.pushSfx('thunder');
+        this.fireChainLightning(p, Math.round(atkPower * 1.05), 3 + stats.extraProj, isCrit, stats, '#fde047');
+        break;
+      case 'holy_staff':
         this.pushSfx('holy');
-        this.spawnProjectile(p, 'holy_bolt', p.aimAngle, 380, Math.round(stats.atk * 0.92), isCrit, '#fde047', 1.15, false);
+        this.spawnProjectile(p, 'holy_bolt', p.aimAngle, 380, Math.round(atkPower * 0.92), isCrit, stats, '#fde047', 1.15, false);
         break;
-      }
       case 'bow': {
         this.pushSfx('bow');
         const isBoomerang = weapon.name.includes('ブーメラン');
+        const count = 1 + stats.extraProj;
+        for (let i = 0; i < count; i++) {
+          const offset = (i - (count - 1) / 2) * 0.14;
+          this.spawnProjectile(
+            p,
+            isBoomerang ? 'boomerang' : 'arrow',
+            p.aimAngle + offset,
+            isBoomerang ? 380 : 480,
+            Math.round(atkPower * 0.96),
+            isCrit,
+            stats,
+            isBoomerang ? '#38bdf8' : '#fde68a',
+            isBoomerang ? 1.1 : 0.95,
+            isBoomerang
+          );
+        }
+        break;
+      }
+      case 'bomb': {
+        this.pushSfx('bomb');
         this.spawnProjectile(
           p,
-          isBoomerang ? 'boomerang' : 'arrow',
+          'bomb_proj',
           p.aimAngle,
-          isBoomerang ? 380 : 480,
-          Math.round(stats.atk * 0.95),
+          310,
+          Math.round(atkPower * 1.2),
           isCrit,
-          isBoomerang ? '#38bdf8' : '#fde68a',
-          isBoomerang ? 1.1 : 0.95,
-          isBoomerang
+          stats,
+          '#fb923c',
+          0.65,
+          false,
+          84 * rangeMul
         );
         break;
       }
     }
   }
 
-  private performWeaponSkill(p: PlayerState, stats: ReturnType<typeof calcPlayerStats>): void {
-    const weapon = p.equipment.weapon;
+  private fireWeaponSkill(
+    p: PlayerState,
+    weapon: EquipmentItem,
+    stats: ComputedStats,
+    atkPower: number,
+    isSub: boolean
+  ): void {
     const cat = weapon.weaponCategory ?? 'sword';
-    const rawCd = weapon.skillCooldown ?? 5.0;
+    const rawCd = (weapon.skillCooldown ?? 5.0) * (isSub ? 1.2 : 1);
     const cd = Math.max(1.8, rawCd * (1 - stats.cdReduction));
-    p.skillMaxCooldown = cd;
-    p.skillTimer = cd;
-    p.swingTimer = 0.25;
-    p.swingAngle = p.aimAngle;
+    if (isSub) {
+      p.subSkillMaxCd = cd;
+      p.subSkillTimer = cd;
+    } else {
+      p.mainSkillMaxCd = cd;
+      p.mainSkillTimer = cd;
+      p.swingTimer = 0.24;
+      p.swingAngle = p.aimAngle;
+    }
+
+    const rMul = stats.rangeMul;
 
     switch (cat) {
-      case 'sword': {
-        // 回転斬り / かえん斬り（360度周囲斬撃）
+      case 'sword':
         this.pushSfx('slash');
-        const isFire = weapon.tier >= 5;
-        this.meleeArcDamage(
-          p,
-          Math.round(stats.atk * 1.85),
-          0,
-          Math.PI * 2,
-          122,
-          true,
-          280,
-          isFire ? '#fb923c' : '#fde047'
-        );
-        this.effects.push({
-          id: this.nextId('fx'),
-          kind: 'ring',
-          x: p.x,
-          y: p.y,
-          radius: 122,
-          angle: 0,
-          color: isFire ? '#f97316' : '#facc15',
-          life: 0.28,
-          maxLife: 0.28
-        });
+        this.meleeArcDamage(p, Math.round(atkPower * 1.8), 0, Math.PI * 2, 124 * rMul, true, stats, 260, weapon.tier >= 5 ? '#fb923c' : '#fde047');
+        this.effects.push({ id: this.nextId('fx'), kind: 'ring', x: p.x, y: p.y, radius: 124 * rMul, angle: 0, color: '#facc15', life: 0.28, maxLife: 0.28 });
         break;
-      }
       case 'axe': {
-        // 大地割り（前方衝撃波＋スタン）
         this.pushSfx('axe');
-        const hitX = p.x + Math.cos(p.aimAngle) * 58;
-        const hitY = p.y + Math.sin(p.aimAngle) * 58;
-        this.effects.push({
-          id: this.nextId('fx'),
-          kind: 'explosion',
-          x: hitX,
-          y: hitY,
-          radius: 108,
-          angle: 0,
-          color: '#f59e0b',
-          life: 0.35,
-          maxLife: 0.35
-        });
+        const hx = p.x + Math.cos(p.aimAngle) * 58;
+        const hy = p.y + Math.sin(p.aimAngle) * 58;
+        this.effects.push({ id: this.nextId('fx'), kind: 'explosion', x: hx, y: hy, radius: 110 * rMul, angle: 0, color: '#f59e0b', life: 0.35, maxLife: 0.35 });
         for (const e of [...this.enemies]) {
-          if (Math.hypot(e.x - hitX, e.y - hitY) <= 108 + e.radius) {
-            this.damageEnemy(p, e, Math.round(stats.atk * 2.2), true, 240, p.aimAngle);
+          if (Math.hypot(e.x - hx, e.y - hy) <= 110 * rMul + e.radius) {
+            this.damageEnemy(p, e, Math.round(atkPower * 2.15), true, stats.critDmgMul, stats.lifesteal, stats.killHeal, 220, p.aimAngle);
             e.stunTimer = Math.max(e.stunTimer, 1.8);
           }
         }
         break;
       }
+      case 'spear':
+        this.pushSfx('slash');
+        for (let i = -1; i <= 1; i++) {
+          this.lineThrustDamage(p, Math.round(atkPower * 1.45), p.aimAngle + i * 0.16, 190 * rMul, 38 * rMul, true, stats, '#bae6fd');
+        }
+        break;
+      case 'whip':
+        this.pushSfx('slash');
+        this.meleeArcDamage(p, Math.round(atkPower * 1.75), p.aimAngle, Math.PI * 1.55, 154 * rMul, true, stats, 180, '#f472b6');
+        break;
       case 'staff': {
-        // 大範囲魔法爆発（ロックオン位置または前方）
         this.pushSfx('magic');
-        const target = p.targetEnemyId
-          ? this.enemies.find((e) => e.id === p.targetEnemyId)
-          : null;
+        const target = p.targetEnemyId ? this.enemies.find((e) => e.id === p.targetEnemyId) : null;
         const ex = target ? target.x : p.x + Math.cos(p.aimAngle) * 160;
         const ey = target ? target.y : p.y + Math.sin(p.aimAngle) * 160;
-        const isIce = weapon.templateId === 'w_staff_4';
-        const color = isIce ? '#38bdf8' : weapon.tier >= 5 ? '#c084fc' : '#f97316';
-        this.effects.push({
-          id: this.nextId('fx'),
-          kind: 'explosion',
-          x: ex,
-          y: ey,
-          radius: 118,
-          angle: 0,
-          color,
-          life: 0.4,
-          maxLife: 0.4
-        });
+        const rad = 122 * rMul;
+        this.effects.push({ id: this.nextId('fx'), kind: 'explosion', x: ex, y: ey, radius: rad, angle: 0, color: '#f97316', life: 0.4, maxLife: 0.4 });
         for (const e of [...this.enemies]) {
-          if (Math.hypot(e.x - ex, e.y - ey) <= 118 + e.radius) {
-            this.damageEnemy(p, e, Math.round(stats.atk * 2.15), true, 160, Math.atan2(e.y - ey, e.x - ex));
-            if (isIce || weapon.tier >= 4) {
-              e.slowTimer = Math.max(e.slowTimer, 3.0);
-            }
+          if (Math.hypot(e.x - ex, e.y - ey) <= rad + e.radius) {
+            this.damageEnemy(p, e, Math.round(atkPower * 2.1), true, stats.critDmgMul, stats.lifesteal, stats.killHeal, 150, Math.atan2(e.y - ey, e.x - ex));
           }
         }
         break;
       }
+      case 'ice_staff': {
+        this.pushSfx('magic');
+        const rad = 158 * rMul;
+        this.effects.push({ id: this.nextId('fx'), kind: 'explosion', x: p.x, y: p.y, radius: rad, angle: 0, color: '#38bdf8', life: 0.45, maxLife: 0.45 });
+        for (const e of [...this.enemies]) {
+          if (Math.hypot(e.x - p.x, e.y - p.y) <= rad + e.radius) {
+            this.damageEnemy(p, e, Math.round(atkPower * 1.75), true, stats.critDmgMul, stats.lifesteal, stats.killHeal, 120, Math.atan2(e.y - p.y, e.x - p.x));
+            e.slowTimer = Math.max(e.slowTimer, 4.0);
+          }
+        }
+        break;
+      }
+      case 'thunder_staff':
+        this.pushSfx('thunder');
+        this.fireChainLightning(p, Math.round(atkPower * 1.85), 5 + stats.extraProj, true, stats, '#38bdf8');
+        break;
       case 'holy_staff': {
-        // ヒールエリア（自分＋周囲の味方回復＋防御バフ）
         this.pushSfx('holy');
-        const healRadius = 190;
-        const healRatio = 0.35 + weapon.tier * 0.04;
-        this.effects.push({
-          id: this.nextId('fx'),
-          kind: 'heal_area',
-          x: p.x,
-          y: p.y,
-          radius: healRadius,
-          angle: 0,
-          color: '#4ade80',
-          life: 0.7,
-          maxLife: 0.7
-        });
+        const healRadius = 210 * rMul;
+        const healRatio = 0.32 + weapon.tier * 0.035;
+        this.effects.push({ id: this.nextId('fx'), kind: 'heal_area', x: p.x, y: p.y, radius: healRadius, angle: 0, color: '#4ade80', life: 0.7, maxLife: 0.7 });
         for (const ally of this.players) {
           if (ally.downed) continue;
           if (Math.hypot(ally.x - p.x, ally.y - p.y) <= healRadius) {
@@ -632,7 +848,6 @@ export class GameSimulation {
         break;
       }
       case 'bow': {
-        // 5方向マルチショット
         this.pushSfx('bow');
         const isBoomerang = weapon.name.includes('ブーメラン');
         for (let i = -2; i <= 2; i++) {
@@ -642,8 +857,9 @@ export class GameSimulation {
             isBoomerang ? 'boomerang' : 'arrow',
             ang,
             isBoomerang ? 410 : 500,
-            Math.round(stats.atk * 1.15),
+            Math.round(atkPower * 1.12),
             i === 0,
+            stats,
             isBoomerang ? '#22d3ee' : '#facc15',
             isBoomerang ? 1.15 : 1.0,
             isBoomerang
@@ -651,26 +867,111 @@ export class GameSimulation {
         }
         break;
       }
-      case 'claw': {
-        // 疾風連撃（急接近＋無敵＋3連撃相当の大範囲ダメージ）
+      case 'claw':
         this.pushSfx('claw');
-        p.invulnTimer = Math.max(p.invulnTimer, 0.35);
-        this.moveCircleWithWallSlide(
-          p,
-          Math.cos(p.aimAngle) * 72,
-          Math.sin(p.aimAngle) * 72
-        );
-        this.meleeArcDamage(
-          p,
-          Math.round(stats.atk * 2.05),
-          p.aimAngle,
-          Math.PI * 1.1,
-          104,
-          true,
-          140,
-          '#22d3ee'
-        );
+        this.meleeArcDamage(p, Math.round(atkPower * 1.95), p.aimAngle, Math.PI * 1.1, 104 * rMul, true, stats, 130, '#22d3ee');
         break;
+      case 'orb':
+        this.pushSfx('magic');
+        p.orbBurstTimer = 5.0;
+        this.pushFloatingText(p.x, p.y - 28, 'オーブバースト!', '#c084fc', 15);
+        break;
+      case 'bomb': {
+        this.pushSfx('bomb');
+        for (let i = 0; i < 4; i++) {
+          const ang = p.aimAngle + (Math.PI * 2 * i) / 4;
+          this.spawnProjectile(
+            p,
+            'bomb_proj',
+            ang,
+            260,
+            Math.round(atkPower * 1.4),
+            i === 0,
+            stats,
+            '#ef4444',
+            0.52,
+            false,
+            92 * rMul
+          );
+        }
+        break;
+      }
+    }
+  }
+
+  private fireChainLightning(
+    p: PlayerState,
+    atkPower: number,
+    maxTargets: number,
+    isCrit: boolean,
+    stats: ComputedStats,
+    color: string
+  ): void {
+    const inRange = this.enemies
+      .map((e) => ({ e, d: Math.hypot(e.x - p.x, e.y - p.y) }))
+      .filter((x) => x.d <= 320 * stats.rangeMul)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, maxTargets);
+
+    if (inRange.length === 0) return;
+
+    const points: Array<{ x: number; y: number }> = [{ x: p.x, y: p.y }];
+    for (const item of inRange) {
+      points.push({ x: item.e.x, y: item.e.y });
+      this.damageEnemy(
+        p,
+        item.e,
+        atkPower,
+        isCrit,
+        stats.critDmgMul,
+        stats.lifesteal,
+        stats.killHeal,
+        60,
+        Math.atan2(item.e.y - p.y, item.e.x - p.x)
+      );
+    }
+
+    this.lightnings.push({
+      id: this.nextId('bolt'),
+      points,
+      color,
+      life: 0.2,
+      maxLife: 0.2
+    });
+  }
+
+  private lineThrustDamage(
+    p: PlayerState,
+    atkPower: number,
+    angle: number,
+    length: number,
+    halfWidth: number,
+    isCrit: boolean,
+    stats: ComputedStats,
+    color: string
+  ): void {
+    this.effects.push({
+      id: this.nextId('fx'),
+      kind: 'thrust',
+      x: p.x,
+      y: p.y,
+      radius: length,
+      angle,
+      color,
+      life: 0.16,
+      maxLife: 0.16
+    });
+
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    for (const e of [...this.enemies]) {
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      const proj = dx * ux + dy * uy;
+      if (proj < -10 || proj > length + e.radius) continue;
+      const perp = Math.abs(dx * -uy + dy * ux);
+      if (perp <= halfWidth + e.radius) {
+        this.damageEnemy(p, e, atkPower, isCrit, stats.critDmgMul, stats.lifesteal, stats.killHeal, 140, angle);
       }
     }
   }
@@ -682,6 +983,7 @@ export class GameSimulation {
     arcSpan: number,
     range: number,
     isCrit: boolean,
+    stats: ComputedStats,
     knockback: number,
     color: string
   ): void {
@@ -712,7 +1014,7 @@ export class GameSimulation {
         while (diff < -Math.PI) diff += Math.PI * 2;
         if (Math.abs(diff) > arcSpan / 2 + 0.25) continue;
       }
-      this.damageEnemy(p, e, rawAtk, isCrit, knockback, Math.atan2(dy, dx));
+      this.damageEnemy(p, e, rawAtk, isCrit, stats.critDmgMul, stats.lifesteal, stats.killHeal, knockback, Math.atan2(dy, dx));
     }
   }
 
@@ -723,9 +1025,11 @@ export class GameSimulation {
     speed: number,
     damage: number,
     isCrit: boolean,
+    stats: ComputedStats,
     color: string,
     life: number,
-    pierce: boolean
+    pierce: boolean,
+    aoeRadius?: number
   ): void {
     this.projectiles.push({
       id: this.nextId('proj'),
@@ -736,9 +1040,12 @@ export class GameSimulation {
       y: p.y + Math.sin(angle) * 16,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      radius: kind === 'boomerang' ? 11 : 7,
+      radius: kind === 'boomerang' || kind === 'bomb_proj' ? 11 : 7,
       damage,
       isCrit,
+      critDmgMul: stats.critDmgMul,
+      lifesteal: stats.lifesteal,
+      aoeRadius,
       life,
       maxLife: life,
       pierce,
@@ -753,6 +1060,9 @@ export class GameSimulation {
     enemy: EnemyState,
     atkPower: number,
     isCrit: boolean,
+    critDmgMul: number,
+    lifesteal: number,
+    killHeal: number,
     knockback: number,
     knockAngle: number
   ): void {
@@ -762,27 +1072,36 @@ export class GameSimulation {
     } else {
       const base = Math.max(1, atkPower - enemy.def * 0.5);
       const variance = this.rng.float(0.9, 1.1);
-      dmg = Math.max(1, Math.round(base * variance * (isCrit ? 1.85 : 1)));
+      dmg = Math.max(1, Math.round(base * variance * (isCrit ? critDmgMul : 1)));
     }
 
     enemy.hp -= dmg;
     enemy.hitFlashTimer = 0.12;
     this.moveCircleWithWallSlide(
       enemy,
-      Math.cos(knockAngle) * knockback * 0.14,
-      Math.sin(knockAngle) * knockback * 0.14
+      Math.cos(knockAngle) * knockback * 0.13,
+      Math.sin(knockAngle) * knockback * 0.13,
+      enemy.aiType === 'ghost'
     );
+
+    if (lifesteal > 0 && !attacker.downed) {
+      const steal = Math.max(1, Math.round(dmg * lifesteal));
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + steal);
+    }
 
     this.pushFloatingText(
       enemy.x,
       enemy.y - enemy.radius - 4,
       isCrit ? `かいしん! ${dmg}` : `${dmg}`,
       isCrit ? '#fde047' : '#ffffff',
-      isCrit ? 17 : 14
+      isCrit ? 16 : 13
     );
     this.pushSfx(isCrit ? 'crit' : 'hit');
 
     if (enemy.hp <= 0) {
+      if (killHeal > 0 && !attacker.downed) {
+        attacker.hp = Math.min(attacker.maxHp, attacker.hp + killHeal);
+      }
       this.onEnemyDefeated(attacker, enemy);
     }
   }
@@ -791,10 +1110,10 @@ export class GameSimulation {
     this.enemies = this.enemies.filter((e) => e.id !== enemy.id);
     attacker.kills++;
 
-    // 経験値共有（ドラクエシンプル成長）
-    this.grantExpToAll(enemy.expValue);
+    const attackerStats = calcPlayerStats(attacker.level, attacker.equipment, attacker.passives);
+    const expEarned = Math.round(enemy.expValue * (1 + attackerStats.expBonus));
+    this.grantExpToAll(expEarned);
 
-    // 撃破エフェクト
     this.effects.push({
       id: this.nextId('fx'),
       kind: 'hit',
@@ -807,14 +1126,30 @@ export class GameSimulation {
       maxLife: 0.22
     });
 
-    // 完全個別宝箱ドロップ（確率24%、メタルスライムは100%銀or金）
-    if (enemy.isMetal || this.rng.chance(0.24)) {
-      const goldChance = enemy.isMetal
-        ? 0.45
-        : Math.min(0.22, 0.05 + (this.floor - 1) * 0.02);
-      const silverChance = enemy.isMetal
-        ? 0.55
-        : Math.min(0.4, 0.22 + (this.floor - 1) * 0.02);
+    // ゴールドコインドロップ（確定55%、エリート/ミミックは100%）
+    if (enemy.isElite || enemy.kind === 'mimic' || this.rng.chance(0.55)) {
+      this.drops.push({
+        id: this.nextId('drop'),
+        kind: 'coin',
+        ownerId: null,
+        goldAmount: enemy.goldValue,
+        x: enemy.x + this.rng.float(-10, 10),
+        y: enemy.y + this.rng.float(-10, 10),
+        life: 60
+      });
+    }
+
+    // 完全個別宝箱ドロップ（エリート/ミミック/メタルは100%、通常22%）
+    const chestDrop = enemy.isElite || enemy.isMetal || enemy.kind === 'mimic' || this.rng.chance(0.22);
+    if (chestDrop) {
+      const goldChance =
+        enemy.isElite || enemy.kind === 'mimic' || enemy.isMetal
+          ? 0.48
+          : Math.min(0.22, 0.05 + (this.floor - 1) * 0.02);
+      const silverChance =
+        enemy.isElite || enemy.kind === 'mimic' || enemy.isMetal
+          ? 0.52
+          : Math.min(0.4, 0.22 + (this.floor - 1) * 0.02);
 
       for (const pl of this.players) {
         const roll = this.rng.next();
@@ -827,13 +1162,12 @@ export class GameSimulation {
           kind: 'chest',
           ownerId: pl.id,
           rarity,
-          x: enemy.x + this.rng.float(-12, 12),
-          y: enemy.y + this.rng.float(-12, 12),
-          life: 60
+          x: enemy.x + this.rng.float(-14, 14),
+          y: enemy.y + this.rng.float(-14, 14),
+          life: 65
         });
       }
-    } else if (this.rng.chance(0.11)) {
-      // 回復ポーション（やくそう）ドロップ
+    } else if (this.rng.chance(0.08)) {
       this.drops.push({
         id: this.nextId('drop'),
         kind: 'potion',
@@ -852,9 +1186,11 @@ export class GameSimulation {
         p.exp -= p.nextExp;
         p.level += 1;
         p.nextExp = requiredExpForLevel(p.level);
-        const stats = calcPlayerStats(p.level, p.equipment);
+        const stats = calcPlayerStats(p.level, p.equipment, p.passives);
         p.maxHp = stats.maxHp;
-        p.hp = stats.maxHp; // レベルアップでHP全回復！
+        // 絶妙な難易度調整：LvUp時は最大HPの25%回復（ダウン中なら蘇生）
+        const healAmt = Math.max(10, Math.round(p.maxHp * 0.25));
+        p.hp = p.downed ? healAmt : Math.min(p.maxHp, p.hp + healAmt);
         p.downed = false;
         p.reviveProgress = 0;
         this.pushFloatingText(p.x, p.y - 34, `LEVEL UP! Lv.${p.level}`, '#fde047', 19);
@@ -878,7 +1214,7 @@ export class GameSimulation {
     const alivePlayers = this.players.filter((p) => !p.downed);
     if (alivePlayers.length === 0) return;
 
-    for (const e of this.enemies) {
+    for (const e of [...this.enemies]) {
       if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
       if (e.attackTimer > 0) e.attackTimer = Math.max(0, e.attackTimer - dt);
       if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
@@ -887,7 +1223,6 @@ export class GameSimulation {
         continue;
       }
 
-      // 最寄り生存プレイヤーを探す
       let target = alivePlayers[0];
       let bestDist = Infinity;
       for (const pl of alivePlayers) {
@@ -898,48 +1233,191 @@ export class GameSimulation {
         }
       }
 
-      // 離れすぎている敵は待機（部屋外からの暴走防止）
-      if (bestDist > 420) continue;
+      if (bestDist > 560) continue;
 
       const angle = Math.atan2(target.y - e.y, target.x - e.x);
       const speedMul = e.slowTimer > 0 ? 0.55 : 1;
       e.walkPhase += dt * 8;
 
-      if (e.aiType === 'ranged') {
-        if (bestDist > 180) {
+      // ばくだんいわ：赤い爆発予兆円 → 大自爆
+      if (e.aiType === 'bomber') {
+        if (e.telegraphType === 'explode') {
+          e.telegraphTimer -= dt;
+          if (e.telegraphTimer <= 0) {
+            this.effects.push({
+              id: this.nextId('fx'),
+              kind: 'explosion',
+              x: e.x,
+              y: e.y,
+              radius: 105,
+              angle: 0,
+              color: '#ef4444',
+              life: 0.35,
+              maxLife: 0.35
+            });
+            this.pushSfx('bomb');
+            for (const pl of this.players) {
+              if (!pl.downed && Math.hypot(pl.x - e.x, pl.y - e.y) <= 105 + pl.radius) {
+                this.damagePlayer(pl, Math.round(e.atk * 1.45));
+              }
+            }
+            this.enemies = this.enemies.filter((x) => x.id !== e.id);
+          }
+          continue;
+        } else if (bestDist <= 90) {
+          e.telegraphType = 'explode';
+          e.telegraphTimer = 1.15;
+          e.telegraphMax = 1.15;
+          continue;
+        }
+      }
+
+      // オーク突撃兵：赤い直線突進予兆 → 高速突進
+      if (e.aiType === 'charger') {
+        if (e.telegraphType === 'charge') {
+          e.telegraphTimer -= dt;
+          if (e.telegraphTimer <= 0) {
+            e.telegraphType = undefined;
+            e.actionTimer = 0.45; // 突進時間
+          }
+          continue;
+        }
+        e.actionTimer -= dt;
+        if (e.telegraphAngle !== undefined && e.actionTimer > 0) {
+          this.moveCircleWithWallSlide(
+            e,
+            Math.cos(e.telegraphAngle) * e.speed * 3.1 * speedMul * dt,
+            Math.sin(e.telegraphAngle) * e.speed * 3.1 * speedMul * dt,
+            false
+          );
+          if (e.actionTimer <= dt) e.telegraphAngle = undefined;
+        } else {
           this.moveCircleWithWallSlide(
             e,
             Math.cos(angle) * e.speed * speedMul * dt,
-            Math.sin(angle) * e.speed * speedMul * dt
+            Math.sin(angle) * e.speed * speedMul * dt,
+            false
+          );
+          if (e.actionTimer <= -2.2 && bestDist < 260) {
+            e.telegraphType = 'charge';
+            e.telegraphTimer = 0.72;
+            e.telegraphMax = 0.72;
+            e.telegraphAngle = angle;
+          }
+        }
+      } else if (e.aiType === 'poison') {
+        this.moveCircleWithWallSlide(
+          e,
+          Math.cos(angle) * e.speed * speedMul * dt,
+          Math.sin(angle) * e.speed * speedMul * dt,
+          false
+        );
+        e.actionTimer -= dt;
+        if (e.actionTimer <= 0 && bestDist < 240) {
+          e.actionTimer = 3.2;
+          this.hazards.push({
+            id: this.nextId('hz'),
+            kind: 'poison',
+            fromEnemy: true,
+            ownerId: e.id,
+            x: e.x,
+            y: e.y,
+            radius: 56,
+            damagePerTick: Math.max(3, Math.round(e.atk * 0.45)),
+            tickTimer: 0.3,
+            life: 4.0,
+            maxLife: 4.0
+          });
+        }
+      } else if (e.aiType === 'ranged' || e.aiType === 'mage3' || e.aiType === 'ghost') {
+        const isGhost = e.aiType === 'ghost';
+        if (bestDist > 185) {
+          this.moveCircleWithWallSlide(
+            e,
+            Math.cos(angle) * e.speed * speedMul * dt,
+            Math.sin(angle) * e.speed * speedMul * dt,
+            isGhost
           );
         } else if (bestDist < 105) {
           this.moveCircleWithWallSlide(
             e,
             -Math.cos(angle) * e.speed * 0.7 * speedMul * dt,
-            -Math.sin(angle) * e.speed * 0.7 * speedMul * dt
+            -Math.sin(angle) * e.speed * 0.7 * speedMul * dt,
+            isGhost
           );
         }
         e.actionTimer -= dt;
-        if (e.actionTimer <= 0 && bestDist < 320) {
-          e.actionTimer = 1.9;
-          this.projectiles.push({
-            id: this.nextId('eproj'),
-            ownerId: 'enemy',
-            fromEnemy: true,
-            kind: 'enemy_bolt',
-            x: e.x,
-            y: e.y,
-            vx: Math.cos(angle) * 235,
-            vy: Math.sin(angle) * 235,
-            radius: 7,
-            damage: e.atk,
-            isCrit: false,
-            life: 1.7,
-            maxLife: 1.7,
-            pierce: false,
-            hitIds: [],
-            color: e.kind === 'dragon' ? '#f97316' : '#c084fc'
-          });
+        if (e.actionTimer <= 0 && bestDist < 340) {
+          e.actionTimer = e.aiType === 'mage3' ? 2.2 : 1.9;
+          const shots = e.aiType === 'mage3' ? [-0.26, 0, 0.26] : [0];
+          for (const off of shots) {
+            this.projectiles.push({
+              id: this.nextId('eproj'),
+              ownerId: 'enemy',
+              fromEnemy: true,
+              kind: 'enemy_bolt',
+              x: e.x,
+              y: e.y,
+              vx: Math.cos(angle + off) * 235,
+              vy: Math.sin(angle + off) * 235,
+              radius: 7,
+              damage: e.atk,
+              isCrit: false,
+              life: 1.8,
+              maxLife: 1.8,
+              pierce: false,
+              hitIds: [],
+              color: e.kind === 'dragon' || e.kind === 'gargoyle' ? '#f97316' : '#c084fc'
+            });
+          }
+        }
+      } else if (e.aiType === 'summoner') {
+        if (bestDist > 170) {
+          this.moveCircleWithWallSlide(
+            e,
+            Math.cos(angle) * e.speed * speedMul * dt,
+            Math.sin(angle) * e.speed * speedMul * dt,
+            false
+          );
+        }
+        e.actionTimer -= dt;
+        if (e.actionTimer <= 0 && bestDist < 380) {
+          e.actionTimer = 4.6;
+          // 雑魚召喚＋4方向弾
+          if (this.enemies.length < 52) {
+            for (let k = 0; k < 2; k++) {
+              const s = spawnEnemyForFloor(
+                Math.max(1, this.floor - 2),
+                e.x + this.rng.float(-30, 30),
+                e.y + this.rng.float(-30, 30),
+                this.rng,
+                this.players.length,
+                false
+              );
+              this.enemies.push(s);
+            }
+          }
+          for (let k = 0; k < 4; k++) {
+            const a = angle + (Math.PI * 2 * k) / 4;
+            this.projectiles.push({
+              id: this.nextId('eproj'),
+              ownerId: 'enemy',
+              fromEnemy: true,
+              kind: 'enemy_bolt',
+              x: e.x,
+              y: e.y,
+              vx: Math.cos(a) * 210,
+              vy: Math.sin(a) * 210,
+              radius: 8,
+              damage: e.atk,
+              isCrit: false,
+              life: 2.0,
+              maxLife: 2.0,
+              pierce: false,
+              hitIds: [],
+              color: '#38bdf8'
+            });
+          }
         }
       } else if (e.aiType === 'dash') {
         e.actionTimer -= dt;
@@ -948,20 +1426,20 @@ export class GameSimulation {
         this.moveCircleWithWallSlide(
           e,
           Math.cos(angle) * e.speed * burst * speedMul * dt,
-          Math.sin(angle) * e.speed * burst * speedMul * dt
+          Math.sin(angle) * e.speed * burst * speedMul * dt,
+          false
         );
       } else {
-        // chase / tank
         this.moveCircleWithWallSlide(
           e,
           Math.cos(angle) * e.speed * speedMul * dt,
-          Math.sin(angle) * e.speed * speedMul * dt
+          Math.sin(angle) * e.speed * speedMul * dt,
+          false
         );
       }
 
-      // 接触ダメージ
       if (bestDist <= e.radius + target.radius + 4 && e.attackTimer <= 0) {
-        e.attackTimer = 0.85;
+        e.attackTimer = 0.75;
         this.damagePlayer(target, e.atk);
       }
     }
@@ -969,12 +1447,13 @@ export class GameSimulation {
 
   public damagePlayer(p: PlayerState, rawAtk: number): void {
     if (p.downed || p.invulnTimer > 0) return;
-    const stats = calcPlayerStats(p.level, p.equipment);
+    const stats = calcPlayerStats(p.level, p.equipment, p.passives);
     const effectiveDef = stats.def * (p.defBuffTimer > 0 ? 1.45 : 1);
-    const dmg = Math.max(1, Math.round(rawAtk - effectiveDef * 0.45));
+    const mitigated = Math.max(1, rawAtk - effectiveDef * 0.45);
+    const dmg = Math.max(1, Math.round(mitigated * (1 - stats.dmgReduce)));
 
     p.hp -= dmg;
-    p.invulnTimer = 0.55;
+    p.invulnTimer = 0.5;
     this.pushFloatingText(p.x, p.y - 24, `-${dmg}`, '#f87171', 15);
     this.pushSfx('hurt');
 
@@ -998,9 +1477,13 @@ export class GameSimulation {
 
     for (const pr of this.projectiles) {
       pr.life -= dt;
-      if (pr.life <= 0) continue;
+      if (pr.life <= 0) {
+        if (pr.kind === 'bomb_proj') {
+          this.detonateBomb(pr);
+        }
+        continue;
+      }
 
-      // ブーメランの折り返し
       if (pr.kind === 'boomerang' && !pr.returning && pr.life < pr.maxLife * 0.5) {
         pr.returning = true;
         pr.hitIds = [];
@@ -1019,8 +1502,8 @@ export class GameSimulation {
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
 
-      // 壁衝突
       if (!pr.pierce && this.isPointWall(pr.x, pr.y)) {
+        if (pr.kind === 'bomb_proj') this.detonateBomb(pr);
         continue;
       }
 
@@ -1041,13 +1524,25 @@ export class GameSimulation {
         for (const e of [...this.enemies]) {
           if (pr.hitIds.includes(e.id)) continue;
           if (Math.hypot(e.x - pr.x, e.y - pr.y) <= e.radius + pr.radius) {
+            if (pr.kind === 'bomb_proj') {
+              this.detonateBomb(pr);
+              consumed = true;
+              break;
+            }
             pr.hitIds.push(e.id);
+            if (pr.kind === 'ice_bolt') {
+              e.slowTimer = Math.max(e.slowTimer, 2.5);
+            }
             if (owner) {
+              const ownerStats = calcPlayerStats(owner.level, owner.equipment, owner.passives);
               this.damageEnemy(
                 owner,
                 e,
                 pr.damage,
                 pr.isCrit,
+                pr.critDmgMul ?? ownerStats.critDmgMul,
+                pr.lifesteal ?? ownerStats.lifesteal,
+                ownerStats.killHeal,
                 95,
                 Math.atan2(pr.vy, pr.vx)
               );
@@ -1065,8 +1560,86 @@ export class GameSimulation {
     this.projectiles = nextList;
   }
 
+  private detonateBomb(pr: ProjectileState): void {
+    const owner = this.players.find((pl) => pl.id === pr.ownerId);
+    const rad = pr.aoeRadius ?? 86;
+    this.effects.push({
+      id: this.nextId('fx'),
+      kind: 'explosion',
+      x: pr.x,
+      y: pr.y,
+      radius: rad,
+      angle: 0,
+      color: '#fb923c',
+      life: 0.35,
+      maxLife: 0.35
+    });
+    if (owner) {
+      const ownerStats = calcPlayerStats(owner.level, owner.equipment, owner.passives);
+      for (const e of [...this.enemies]) {
+        if (Math.hypot(e.x - pr.x, e.y - pr.y) <= rad + e.radius) {
+          this.damageEnemy(
+            owner,
+            e,
+            pr.damage,
+            pr.isCrit,
+            pr.critDmgMul ?? ownerStats.critDmgMul,
+            pr.lifesteal ?? ownerStats.lifesteal,
+            ownerStats.killHeal,
+            130,
+            Math.atan2(e.y - pr.y, e.x - pr.x)
+          );
+        }
+      }
+      // 炎上ダメージ床を生成
+      this.hazards.push({
+        id: this.nextId('hz'),
+        kind: 'fire',
+        fromEnemy: false,
+        ownerId: owner.id,
+        x: pr.x,
+        y: pr.y,
+        radius: rad * 0.72,
+        damagePerTick: Math.max(2, Math.round(pr.damage * 0.28)),
+        tickTimer: 0.4,
+        life: 3.2,
+        maxLife: 3.2
+      });
+    }
+  }
+
+  private updateHazards(dt: number): void {
+    const remain: HazardZone[] = [];
+    for (const hz of this.hazards) {
+      hz.life -= dt;
+      if (hz.life <= 0) continue;
+      hz.tickTimer -= dt;
+      if (hz.tickTimer <= 0) {
+        hz.tickTimer = 0.5;
+        if (hz.fromEnemy) {
+          for (const p of this.players) {
+            if (!p.downed && Math.hypot(p.x - hz.x, p.y - hz.y) <= hz.radius + p.radius) {
+              this.damagePlayer(p, hz.damagePerTick);
+            }
+          }
+        } else {
+          const owner = this.players.find((pl) => pl.id === hz.ownerId);
+          if (owner) {
+            const stats = calcPlayerStats(owner.level, owner.equipment, owner.passives);
+            for (const e of [...this.enemies]) {
+              if (Math.hypot(e.x - hz.x, e.y - hz.y) <= hz.radius + e.radius) {
+                this.damageEnemy(owner, e, hz.damagePerTick, false, stats.critDmgMul, 0, stats.killHeal, 0, 0);
+              }
+            }
+          }
+        }
+      }
+      remain.push(hz);
+    }
+    this.hazards = remain;
+  }
+
   private updateDrops(dt: number): void {
-    // マップ配置の固定宝箱（完全個別回収）
     for (const chest of this.floorData.chests) {
       for (const p of this.players) {
         if (p.downed) continue;
@@ -1080,7 +1653,6 @@ export class GameSimulation {
       }
     }
 
-    // 敵ドロップ（個別宝箱 & 共有やくそう）
     const remain: FloorDrop[] = [];
     for (const d of this.drops) {
       d.life -= dt;
@@ -1090,11 +1662,34 @@ export class GameSimulation {
       for (const p of this.players) {
         if (p.downed) continue;
         if (d.ownerId && d.ownerId !== p.id) continue;
-        if (Math.hypot(p.x - d.x, p.y - d.y) <= p.radius + 26) {
+
+        const stats = calcPlayerStats(p.level, p.equipment, p.passives);
+        const dist = Math.hypot(p.x - d.x, p.y - d.y);
+
+        // 吸引処理（コイン＆自分宝箱）
+        if (dist <= stats.pickupRange && dist > 18) {
+          const ang = Math.atan2(p.y - d.y, p.x - d.x);
+          d.x += Math.cos(ang) * 260 * dt;
+          d.y += Math.sin(ang) * 260 * dt;
+        }
+
+        if (dist <= p.radius + 24) {
           if (d.kind === 'chest' && d.rarity) {
             p.pendingChests.push(d.rarity);
             this.pushFloatingText(p.x, p.y - 28, '宝箱GET!', '#fde047', 15);
             this.pushSfx('chest');
+            picked = true;
+            break;
+          } else if (d.kind === 'coin') {
+            const baseG = d.goldAmount ?? 5;
+            // コインは全員に付与
+            for (const pl of this.players) {
+              const plStats = calcPlayerStats(pl.level, pl.equipment, pl.passives);
+              const gained = Math.max(1, Math.round(baseG * (1 + plStats.goldBonus)));
+              pl.gold += gained;
+            }
+            this.pushFloatingText(p.x, p.y - 22, `+${baseG}G`, '#fde047', 13);
+            this.pushSfx('coin');
             picked = true;
             break;
           } else if (d.kind === 'potion') {
@@ -1102,7 +1697,7 @@ export class GameSimulation {
               p.potions++;
               this.pushFloatingText(p.x, p.y - 26, 'やくそう+1', '#4ade80', 14);
             } else {
-              const heal = Math.round(p.maxHp * 0.25);
+              const heal = Math.round(p.maxHp * 0.2);
               p.hp = Math.min(p.maxHp, p.hp + heal);
               this.pushFloatingText(p.x, p.y - 26, `+${heal}`, '#4ade80', 14);
             }
@@ -1122,6 +1717,10 @@ export class GameSimulation {
       fx.life -= dt;
       return fx.life > 0;
     });
+    this.lightnings = this.lightnings.filter((ln) => {
+      ln.life -= dt;
+      return ln.life > 0;
+    });
     this.floatingTexts = this.floatingTexts.filter((ft) => {
       ft.life -= dt;
       ft.y -= 28 * dt;
@@ -1129,70 +1728,49 @@ export class GameSimulation {
     });
   }
 
-  private checkStairsTransition(dt: number): void {
+  /**
+   * 2人プレイでもどちらか1人が階段を踏んだら即キャンプへ進行！
+   */
+  private checkStairsTransition(): void {
     const alive = this.players.filter((p) => !p.downed);
     if (alive.length === 0) return;
-
     const sx = this.floorData.stairsPoint.x;
     const sy = this.floorData.stairsPoint.y;
-    const onStairs = alive.filter((p) => Math.hypot(p.x - sx, p.y - sy) <= 32);
 
-    if (onStairs.length === 0) {
-      this.stairsCountdown = null;
-      return;
-    }
-
-    if (onStairs.length === alive.length) {
+    if (alive.some((p) => Math.hypot(p.x - sx, p.y - sy) <= 34)) {
       this.enterCamp();
-      return;
-    }
-
-    // 2人協力で片方だけ乗った場合は5秒カウントで合流
-    if (this.stairsCountdown === null) {
-      this.stairsCountdown = 5.0;
-    } else {
-      this.stairsCountdown = Math.max(0, this.stairsCountdown - dt);
-      if (this.stairsCountdown <= 0) {
-        this.enterCamp();
-      }
     }
   }
 
   public enterCamp(): void {
     this.pushSfx('stairs');
-    this.stairsCountdown = null;
     this.phase = 'camp';
 
     const lootRng = createRng((this.runSeed + this.floor * 7919) >>> 0);
     for (const p of this.players) {
-      // 階段通過でHP30%自動回復・蘇生・やくそう補充
       p.downed = false;
       p.reviveProgress = 0;
-      const healAmount = Math.round(p.maxHp * 0.3);
+      // 難易度調整：階段回復20%、やくそう自動補充なし（ショップで買う）
+      const healAmount = Math.round(p.maxHp * 0.2);
       p.hp = Math.min(p.maxHp, Math.max(1, p.hp) + healAmount);
-      p.potions = Math.min(p.maxPotions, p.potions + 1);
       p.campReady = false;
+      p.campSoldGold = 0;
 
-      // 宝箱0個なら階層踏破ボーナスとして木の宝箱を1個付与
+      const stats = calcPlayerStats(p.level, p.equipment, p.passives);
       const chests: ChestRarity[] =
         p.pendingChests.length > 0 ? [...p.pendingChests] : ['wood'];
       p.pendingChests = [];
 
-      const loots: CampLootItem[] = chests.map((rarity, idx) => {
-        const item = rollLootForFloor(
+      p.campBag = chests.map((rarity, idx) =>
+        rollLootForFloor(
           this.floor + 1,
           rarity,
           lootRng,
+          stats.luckLevel,
           `camp_${this.floor}_${p.id}_${idx}_${this.entityCounter++}`
-        );
-        return {
-          lootId: `loot_${this.floor}_${p.id}_${idx}`,
-          rarity,
-          item,
-          status: 'pending'
-        };
-      });
-      p.campLoot = loots;
+        )
+      );
+      p.campShop = rollCampShopOffers(this.floor + 1, lootRng);
     }
   }
 
@@ -1233,9 +1811,7 @@ export class GameSimulation {
           const closestY = Math.max(ry, Math.min(cy, ry + TILE_SIZE));
           const dx = cx - closestX;
           const dy = cy - closestY;
-          if (dx * dx + dy * dy < radius * radius) {
-            return true;
-          }
+          if (dx * dx + dy * dy < radius * radius) return true;
         }
       }
     }
@@ -1245,8 +1821,16 @@ export class GameSimulation {
   private moveCircleWithWallSlide(
     entity: { x: number; y: number; radius: number },
     dx: number,
-    dy: number
+    dy: number,
+    ignoreWalls = false
   ): void {
+    if (ignoreWalls) {
+      const maxW = this.floorData.width * TILE_SIZE - TILE_SIZE;
+      const maxH = this.floorData.height * TILE_SIZE - TILE_SIZE;
+      entity.x = Math.max(TILE_SIZE, Math.min(maxW, entity.x + dx));
+      entity.y = Math.max(TILE_SIZE, Math.min(maxH, entity.y + dy));
+      return;
+    }
     if (dx !== 0 && !this.isCircleCollidingWall(entity.x + dx, entity.y, entity.radius)) {
       entity.x += dx;
     }
@@ -1263,9 +1847,7 @@ export class GameSimulation {
         if (dx * dx + dy * dy > tileRadius * tileRadius + 1) continue;
         const tx = cx + dx;
         const ty = cy + dy;
-        if (tx < 0 || tx >= this.floorData.width || ty < 0 || ty >= this.floorData.height) {
-          continue;
-        }
+        if (tx < 0 || tx >= this.floorData.width || ty < 0 || ty >= this.floorData.height) continue;
         const idx = ty * this.floorData.width + tx;
         if (this.floorData.explored[idx] === 0) {
           this.floorData.explored[idx] = 1;
@@ -1275,13 +1857,7 @@ export class GameSimulation {
     }
   }
 
-  private pushFloatingText(
-    x: number,
-    y: number,
-    text: string,
-    color: string,
-    size: number
-  ): void {
+  private pushFloatingText(x: number, y: number, text: string, color: string, size: number): void {
     this.floatingTexts.push({
       id: this.nextId('ft'),
       x,
@@ -1289,8 +1865,8 @@ export class GameSimulation {
       text,
       color,
       size,
-      life: 0.78,
-      maxLife: 0.78
+      life: 0.72,
+      maxLife: 0.72
     });
   }
 
@@ -1306,10 +1882,13 @@ export class GameSimulation {
       floor: this.floor,
       seed: this.floorData.seed,
       phase: this.phase,
-      stairsCountdown: this.stairsCountdown,
+      waveCount: this.waveCount,
+      nextWaveSec: Math.ceil(Math.max(0, this.waveTimer)),
       players: structuredClone(this.players),
       enemies: structuredClone(this.enemies),
       projectiles: structuredClone(this.projectiles),
+      hazards: structuredClone(this.hazards),
+      lightnings: structuredClone(this.lightnings),
       chests: structuredClone(this.floorData.chests),
       drops: structuredClone(this.drops),
       effects: structuredClone(this.effects),

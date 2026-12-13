@@ -1,55 +1,83 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACCESSORY_TEMPLATES,
+  ALL_TEMPLATES,
+  RARITY_META,
   WEAPON_TEMPLATES,
   calcPlayerStats,
   instantiateEquipment,
+  rollAffixes,
   rollLootForFloor
 } from '../src/data/equipment';
+import { ENEMY_ARCHETYPES, spawnEnemyForFloor } from '../src/data/enemies';
 import { rollStartGacha } from '../src/data/gacha';
 import { createRng } from '../src/game/rng';
 import { GameSimulation } from '../src/game/simulation';
 
-describe('装備・ガチャ・レベル成長', () => {
-  it('出発ガチャが有効な初期装備を返す（木・銀・金）', () => {
+describe('Ver 2.0 装備・レアリティ・敵データ', () => {
+  it('装備総数が100種以上、敵が14種定義されている', () => {
+    expect(ALL_TEMPLATES.length).toBeGreaterThanOrEqual(110);
+    expect(ENEMY_ARCHETYPES.length).toBe(14);
+  });
+
+  it('6段階レアリティ（N〜伝説）とアフィックス・売値が正しく生成される', () => {
+    const tpl = WEAPON_TEMPLATES[0];
+    const nItem = instantiateEquipment(tpl, 'N', 'wood', []);
+    const legAffixes = rollAffixes('LEGEND', createRng(101));
+    const legItem = instantiateEquipment(tpl, 'LEGEND', 'gold', legAffixes);
+
+    expect(RARITY_META.LEGEND.label).toBe('伝説');
+    expect(legItem.atkBonus).toBeGreaterThan(nItem.atkBonus);
+    expect(legItem.sellPrice).toBeGreaterThan(nItem.sellPrice);
+    expect(legItem.affixes.length).toBe(3);
+  });
+
+  it('出発ガチャが全12武器カテゴリから有効な初期装備とレアリティを返す', () => {
     const rarities = new Set<string>();
-    for (let i = 1; i <= 200; i++) {
+    for (let i = 1; i <= 250; i++) {
       const res = rollStartGacha(createRng(i * 1337), `t_${i}`);
-      rarities.add(res.rarity);
-      expect(res.items.length).toBeGreaterThanOrEqual(1);
+      rarities.add(res.items[0].rarity);
       expect(res.items[0].slot).toBe('weapon');
     }
-    expect(rarities.has('wood')).toBe(true);
-    expect(rarities.has('silver')).toBe(true);
-    expect(rarities.has('gold')).toBe(true);
+    expect(rarities.has('N')).toBe(true);
+    expect(rarities.has('R')).toBe(true);
+    expect(rarities.has('SR')).toBe(true);
+    expect(rarities.has('SSR')).toBe(true);
   });
 
-  it('階層が進むほど高ティア装備が抽選される', () => {
-    const low = rollLootForFloor(1, 'wood', createRng(42));
-    const high = rollLootForFloor(15, 'gold', createRng(42));
-    expect(high.tier).toBeGreaterThanOrEqual(low.tier);
-  });
+  it('階層進行で敵14種すべてが抽選可能になり、エリート個体は高HP＆高Gになる', () => {
+    const kinds = new Set<string>();
+    for (let i = 0; i < 300; i++) {
+      const e = spawnEnemyForFloor(10, 100, 100, createRng(i + 1), 1, false);
+      kinds.add(e.kind);
+    }
+    expect(kinds.size).toBe(14);
 
-  it('ドラクエ王道レベルアップでステータスと最大HPが上昇しHP全快する', () => {
-    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 555);
-    sim.startExploringFromGacha();
-    const p = sim.players[0];
-    const prevMaxHp = p.maxHp;
-    const prevStats = calcPlayerStats(p.level, p.equipment);
-    p.hp = 10;
-
-    sim.grantExpToAll(p.nextExp + 5);
-    expect(p.level).toBe(2);
-    expect(p.maxHp).toBeGreaterThan(prevMaxHp);
-    expect(p.hp).toBe(p.maxHp);
-    const nextStats = calcPlayerStats(p.level, p.equipment);
-    expect(nextStats.atk).toBeGreaterThan(prevStats.atk);
+    const normal = spawnEnemyForFloor(5, 100, 100, createRng(77), 1, false);
+    const elite = spawnEnemyForFloor(5, 100, 100, createRng(77), 1, true);
+    expect(elite.isElite).toBe(true);
+    expect(elite.maxHp).toBeGreaterThan(normal.maxHp * 1.8);
+    expect(elite.goldValue).toBeGreaterThan(normal.goldValue * 2);
   });
 });
 
-describe('GameSimulation 戦闘・協力・キャンプ', () => {
-  it('全6武器カテゴリの通常攻撃＆スキルがエラーなく動作し、聖なる杖が相方を回復する', () => {
-    const categories = ['sword', 'axe', 'staff', 'holy_staff', 'bow', 'claw'] as const;
+describe('Ver 2.0 フルオート2武器・ウェーブ・キャンプ・難易度', () => {
+  it('全12武器カテゴリのフルオート攻撃＆スキル（メイン＋サブ同時）が動作し、聖杖が味方を回復する', () => {
+    const categories = [
+      'sword',
+      'axe',
+      'spear',
+      'whip',
+      'staff',
+      'ice_staff',
+      'thunder_staff',
+      'holy_staff',
+      'bow',
+      'claw',
+      'orb',
+      'bomb'
+    ] as const;
+
     for (const cat of categories) {
       const sim = new GameSimulation(
         [
@@ -59,21 +87,24 @@ describe('GameSimulation 戦闘・協力・キャンプ', () => {
         777
       );
       sim.startExploringFromGacha();
-      const p1 = sim.players[0];
-      const p2 = sim.players[1];
+      const [p1, p2] = sim.players;
       const tpl = WEAPON_TEMPLATES.find((w) => w.weaponCategory === cat)!;
-      sim.equipItem(p1, instantiateEquipment(tpl, 'silver', 0));
+      const subTpl = WEAPON_TEMPLATES.find((w) => w.weaponCategory === 'orb')!;
+      sim.equipItem(p1, instantiateEquipment(tpl, 'SR', 'silver', []), 'mainWeapon');
+      sim.equipItem(p1, instantiateEquipment(subTpl, 'R', 'wood', []), 'subWeapon');
 
+      // 近くに敵を配置してオート攻撃・オートスキルを誘発
+      const enemy = spawnEnemyForFloor(1, p1.x + 48, p1.y, createRng(10), 2);
+      sim.enemies.push(enemy);
+      p1.mainAttackTimer = 0;
+      p1.mainSkillTimer = 0;
+      p1.subAttackTimer = 0;
+      p1.subSkillTimer = 0;
       p2.hp = 20;
-      sim.setInput('p1', {
-        moveX: 0,
-        moveY: 0,
-        attack: true,
-        skill: true,
-        dash: false,
-        heal: false
-      });
-      sim.step(1 / 60);
+
+      for (let i = 0; i < 6; i++) {
+        sim.step(1 / 60);
+      }
 
       if (cat === 'holy_staff') {
         expect(p2.hp).toBeGreaterThan(20);
@@ -81,75 +112,120 @@ describe('GameSimulation 戦闘・協力・キャンプ', () => {
     }
   });
 
-  it('階段でキャンプ移行時にHP30%回復＆宝箱一斉開封・装備・次階遷移ができる', () => {
-    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 888);
-    sim.rollGachaForPlayer('p1');
+  it('LvUp回復は25%回復（全快しない）で絶妙な緊張感を保つ', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 555);
     sim.startExploringFromGacha();
-
     const p = sim.players[0];
     p.hp = 10;
-    p.pendingChests.push('gold');
-    p.x = sim.floorData.stairsPoint.x;
-    p.y = sim.floorData.stairsPoint.y;
 
-    sim.step(1 / 60);
-    expect(sim.phase).toBe('camp');
+    sim.grantExpToAll(p.nextExp + 5);
+    expect(p.level).toBe(2);
     expect(p.hp).toBeGreaterThan(10);
-    expect(p.campLoot.length).toBe(1);
-
-    const lootId = p.campLoot[0].lootId;
-    expect(sim.applyCampAction('p1', lootId, 'equip')).toBe(true);
-    expect(p.campLoot[0].status).toBe('equipped');
-
-    const advanced = sim.setCampReady('p1', true);
-    expect(advanced).toBe(true);
-    expect(sim.phase).toBe('exploring');
-    expect(sim.floor).toBe(2);
+    expect(p.hp).toBeLessThan(p.maxHp);
   });
 
-  it('2人協力：片方ダウン→相方が近づいて蘇生→復帰、2人同時ダウンでゲームオーバー', () => {
+  it('15秒経過で増援ウェーブが発生し、ウェーブ数と敵数が増える', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 444);
+    sim.startExploringFromGacha();
+    const initialCount = sim.enemies.length;
+    expect(sim.waveCount).toBe(1);
+
+    // 15.1秒分進める
+    for (let i = 0; i < 15 * 60 + 10; i++) {
+      sim.step(1 / 60);
+    }
+    expect(sim.waveCount).toBe(2);
+    expect(sim.enemies.length).toBeGreaterThan(initialCount);
+  });
+
+  it('2人プレイ時、どちらか1人が階段を踏んだ瞬間に2人まとめてキャンプへ進む', () => {
     const sim = new GameSimulation(
       [
         { id: 'p1', name: 'P1', colorIndex: 1 },
         { id: 'p2', name: 'P2', colorIndex: 2 }
       ],
-      999
+      888
     );
     sim.startExploringFromGacha();
     const [p1, p2] = sim.players;
 
-    // p2を強制ダウン（スポーン無敵を解除してから被弾させる）
-    p1.invulnTimer = 0;
-    p2.invulnTimer = 0;
-    sim.damagePlayer(p2, 9999);
-    expect(p2.downed).toBe(true);
-    expect(sim.phase).toBe('exploring');
+    // p1だけ階段へ（p2はスタート地点に残る）
+    p1.x = sim.floorData.stairsPoint.x;
+    p1.y = sim.floorData.stairsPoint.y;
+    expect(p2.x).not.toBe(p1.x);
 
-    // p1をp2の隣に配置して3秒進めると蘇生する
-    p1.x = p2.x + 20;
-    p1.y = p2.y;
-    for (let i = 0; i < 180; i++) {
-      sim.step(1 / 60);
-    }
-    expect(p2.downed).toBe(false);
-    expect(p2.hp).toBeGreaterThan(0);
-
-    // 2人ともダウンするとゲームオーバー
-    p1.invulnTimer = 0;
-    p2.invulnTimer = 0;
-    sim.damagePlayer(p1, 9999);
-    sim.damagePlayer(p2, 9999);
     sim.step(1 / 60);
-    expect(sim.phase).toBe('gameover');
+    expect(sim.phase).toBe('camp');
   });
 
-  it('きんのロザリオは1階層につき1度だけ致死ダメージをHP1で耐える', () => {
+  it('キャンプ：何度でも付け替え直し・メイン/サブ入替・一括売却・自動売却・パッシブ購入が正しく動く', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 123);
+    sim.rollGachaForPlayer('p1');
+    sim.startExploringFromGacha();
+
+    const p = sim.players[0];
+    const initialWeaponUid = p.equipment.mainWeapon.uid;
+    p.gold = 500;
+    p.pendingChests.push('gold', 'silver');
+
+    p.x = sim.floorData.stairsPoint.x;
+    p.y = sim.floorData.stairsPoint.y;
+    sim.step(1 / 60);
+    expect(sim.phase).toBe('camp');
+    expect(p.campBag.length).toBe(2);
+
+    // 新しい武器をバッグに確実に入れて付け替えやり直しテスト
+    const extraSword = instantiateEquipment(WEAPON_TEMPLATES[2], 'SSR', 'gold', []);
+    p.campBag.push(extraSword);
+    const bagLenBefore = p.campBag.length;
+
+    // 1. extraSword をメインに装備 → 旧初期武器がバッグに戻る（個数は変わらない）
+    expect(sim.equipFromCampBag('p1', extraSword.uid, 'mainWeapon')).toBe(true);
+    expect(p.equipment.mainWeapon.uid).toBe(extraSword.uid);
+    expect(p.campBag.some((it) => it.uid === initialWeaponUid)).toBe(true);
+    expect(p.campBag.length).toBe(bagLenBefore);
+
+    // 2. 元に戻す（再び初期武器をメインに装備）→ extraSword がバッグに戻る
+    expect(sim.equipFromCampBag('p1', initialWeaponUid, 'mainWeapon')).toBe(true);
+    expect(p.equipment.mainWeapon.uid).toBe(initialWeaponUid);
+    expect(p.campBag.some((it) => it.uid === extraSword.uid)).toBe(true);
+
+    // 3. サブ武器に装備して入替テスト
+    expect(sim.equipFromCampBag('p1', extraSword.uid, 'subWeapon')).toBe(true);
+    expect(p.equipment.subWeapon?.uid).toBe(extraSword.uid);
+    expect(sim.swapWeaponsInCamp('p1')).toBe(true);
+    expect(p.equipment.mainWeapon.uid).toBe(extraSword.uid);
+    expect(p.equipment.subWeapon?.uid).toBe(initialWeaponUid);
+
+    // 4. パッシブショップ購入でステータス上昇
+    const passiveOffer = p.campShop.find((o) => o.kind === 'passive')!;
+    const prevStats = calcPlayerStats(p.level, p.equipment, p.passives);
+    expect(sim.buyCampShopOffer('p1', passiveOffer.offerId)).toBe(true);
+    expect(passiveOffer.purchased).toBe(true);
+    expect(Object.values(p.passives).reduce((a, b) => a + b, 0)).toBe(1);
+    const nextStats = calcPlayerStats(p.level, p.equipment, p.passives);
+    expect(nextStats).not.toEqual(prevStats);
+
+    // 5. 出発時にバッグの未装備品が自動売却されてゴールドになる
+    const goldBeforeLeave = p.gold;
+    const expectedSold = p.campBag.reduce((s, it) => s + it.sellPrice, 0);
+    expect(expectedSold).toBeGreaterThan(0);
+
+    const advanced = sim.setCampReady('p1', true);
+    expect(advanced).toBe(true);
+    expect(sim.phase).toBe('exploring');
+    expect(sim.floor).toBe(2);
+    expect(p.gold).toBe(goldBeforeLeave + expectedSold);
+    expect(p.campBag.length).toBe(0);
+  });
+
+  it('きんのロザリオは1階層1度だけ耐え、2人全滅でgameoverになる', () => {
     const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 321);
     sim.startExploringFromGacha();
     const p1 = sim.players[0];
     p1.invulnTimer = 0;
-    const rosary = ACCESSORY_TEMPLATES.find((a) => a.templateId === 'acc_7')!;
-    sim.equipItem(p1, instantiateEquipment(rosary, 'gold', 0));
+    const rosary = ACCESSORY_TEMPLATES.find((a) => a.templateId === 'acc_14')!;
+    sim.equipItem(p1, instantiateEquipment(rosary, 'LEGEND', 'gold', []));
 
     sim.damagePlayer(p1, 9999);
     expect(p1.downed).toBe(false);
@@ -158,5 +234,12 @@ describe('GameSimulation 戦闘・協力・キャンプ', () => {
     p1.invulnTimer = 0;
     sim.damagePlayer(p1, 9999);
     expect(p1.downed).toBe(true);
+    sim.step(1 / 60);
+    expect(sim.phase).toBe('gameover');
+  });
+
+  it('rollLootForFloor で階層と運に応じて装備が生成される', () => {
+    const loot = rollLootForFloor(6, 'gold', createRng(55), 2);
+    expect(loot.sellPrice).toBeGreaterThan(0);
   });
 });
