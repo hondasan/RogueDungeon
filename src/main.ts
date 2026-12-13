@@ -1,6 +1,6 @@
 import './styles/main.css';
 import { sound } from './audio/sound';
-import { generateDungeon } from './game/dungeonGenerator';
+import { TILE_SIZE, generateDungeon, unpackExploredInto } from './game/dungeonGenerator';
 import { InputManager } from './game/input';
 import { AssetManager, GameRenderer } from './game/renderer';
 import { GameSimulation } from './game/simulation';
@@ -48,6 +48,7 @@ class GameApp {
   private guestPlayers: PlayerState[] = [];
 
   private lastSnapshotSentAt = 0;
+  private lastFullSyncAt = 0;
   private lastInputSentAt = 0;
   private gachaRolling = false;
   private campTab: 'equip' | 'shop' = 'equip';
@@ -410,6 +411,13 @@ class GameApp {
             this.refreshCampUI();
           }
           break;
+        case 'camp_reroll_shop':
+          if (this.sim && this.phase === 'camp') {
+            this.sim.rerollCampShop('p2');
+            this.syncCampToGuest();
+            this.refreshCampUI();
+          }
+          break;
         case 'camp_ready':
           if (this.sim && this.phase === 'camp') {
             const advanced = this.sim.setCampReady('p2', msg.ready);
@@ -440,8 +448,13 @@ class GameApp {
           this.refreshGachaUI();
           break;
         case 'floor_init':
+          this.guestSnapshot = null;
           this.guestFloorData = generateDungeon(msg.floor, msg.seed);
+          if (msg.exploredBits) {
+            unpackExploredInto(msg.exploredBits, this.guestFloorData.explored);
+          }
           this.guestPlayers = msg.players;
+          this.revealGuestPlayersAround(msg.players);
           this.renderer.resetCamera();
           this.enterExploringUI();
           break;
@@ -513,8 +526,12 @@ class GameApp {
             type: 'floor_init',
             floor: this.sim.floor,
             seed: this.sim.floorData.seed,
-            players: structuredClone(this.sim.players)
+            players: structuredClone(this.sim.players),
+            exploredBits: this.sim.getExploredBits()
           });
+          this.peer.send({ type: 'snapshot', snapshot: this.sim.consumeNetworkSnapshot(true) });
+          this.lastSnapshotSentAt = performance.now();
+          this.lastFullSyncAt = performance.now();
         }
         this.enterExploringUI();
       }
@@ -609,6 +626,18 @@ class GameApp {
           }
         }
       },
+      onRerollShop: () => {
+        sound.play('coin');
+        if (this.netMode === 'guest') {
+          this.peer.send({ type: 'camp_reroll_shop' });
+        } else if (this.sim) {
+          if (this.sim.rerollCampShop(this.localPlayerId)) {
+            this.showToast('ショップの品揃えを更新しました！');
+            this.syncCampToGuest();
+            this.refreshCampUI(floor);
+          }
+        }
+      },
       onReady: () => {
         if (this.netMode === 'guest') {
           this.peer.send({ type: 'camp_ready', ready: true });
@@ -636,8 +665,12 @@ class GameApp {
         type: 'floor_init',
         floor: this.sim.floor,
         seed: this.sim.floorData.seed,
-        players: structuredClone(this.sim.players)
+        players: structuredClone(this.sim.players),
+        exploredBits: this.sim.getExploredBits()
       });
+      this.peer.send({ type: 'snapshot', snapshot: this.sim.consumeNetworkSnapshot(true) });
+      this.lastSnapshotSentAt = performance.now();
+      this.lastFullSyncAt = performance.now();
     }
     this.enterExploringUI();
   }
@@ -673,11 +706,36 @@ class GameApp {
     );
   }
 
-  private applyGuestSnapshot(snap: SimulationSnapshot): void {
-    if (this.guestFloorData && snap.exploredDiff) {
-      for (const idx of snap.exploredDiff) {
-        this.guestFloorData.explored[idx] = 1;
+  private revealGuestPlayersAround(players: PlayerState[]): void {
+    if (!this.guestFloorData) return;
+    const fd = this.guestFloorData;
+    for (const p of players) {
+      const cx = Math.floor(p.x / TILE_SIZE);
+      const cy = Math.floor(p.y / TILE_SIZE);
+      for (let dy = -4; dy <= 4; dy++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          if (dx * dx + dy * dy > 17) continue;
+          const tx = cx + dx;
+          const ty = cy + dy;
+          if (tx >= 0 && tx < fd.width && ty >= 0 && ty < fd.height) {
+            fd.explored[ty * fd.width + tx] = 1;
+          }
+        }
       }
+    }
+  }
+
+  private applyGuestSnapshot(snap: SimulationSnapshot): void {
+    if (this.guestFloorData) {
+      if (snap.exploredBits) {
+        unpackExploredInto(snap.exploredBits, this.guestFloorData.explored);
+      }
+      if (snap.exploredDiff) {
+        for (const idx of snap.exploredDiff) {
+          this.guestFloorData.explored[idx] = 1;
+        }
+      }
+      this.revealGuestPlayersAround(snap.players);
     }
     for (const sfx of snap.sfxEvents) {
       sound.play(sfx.type);
@@ -707,13 +765,16 @@ class GameApp {
           this.guestSnapshot.players,
           this.localPlayerId,
           this.records.muted,
-          this.records.forceTouch
+          this.records.forceTouch,
+          this.guestSnapshot.bannerText ?? null,
+          this.peer.isConnected
         );
         this.renderer.render(
           this.guestFloorData,
           this.guestSnapshot,
           this.localPlayerId,
-          nowMs / 1000
+          nowMs / 1000,
+          true
         );
       }
       return;
@@ -725,7 +786,7 @@ class GameApp {
     this.sim.step(dt);
 
     if (this.sim.phase === 'camp') {
-      const snap = this.sim.consumeSnapshot();
+      const snap = this.sim.buildLocalSnapshot();
       for (const sfx of snap.sfxEvents) sound.play(sfx.type);
       if (this.netMode === 'host') {
         this.peer.send({
@@ -739,7 +800,7 @@ class GameApp {
     }
 
     if (this.sim.phase === 'gameover') {
-      const snap = this.sim.consumeSnapshot();
+      const snap = this.sim.buildLocalSnapshot();
       for (const sfx of snap.sfxEvents) sound.play(sfx.type);
       if (this.netMode === 'host') {
         this.peer.send({
@@ -752,14 +813,19 @@ class GameApp {
       return;
     }
 
-    const snapshot = this.sim.consumeSnapshot();
+    const snapshot = this.sim.buildLocalSnapshot();
     for (const sfx of snapshot.sfxEvents) {
       sound.play(sfx.type);
     }
 
     if (this.netMode === 'host' && nowMs - this.lastSnapshotSentAt >= 40) {
       this.lastSnapshotSentAt = nowMs;
-      this.peer.send({ type: 'snapshot', snapshot });
+      const includeFull = nowMs - this.lastFullSyncAt >= 2000;
+      if (includeFull) this.lastFullSyncAt = nowMs;
+      this.peer.send({
+        type: 'snapshot',
+        snapshot: this.sim.consumeNetworkSnapshot(includeFull)
+      });
     }
 
     const me = snapshot.players.find((p) => p.id === this.localPlayerId);
@@ -772,9 +838,11 @@ class GameApp {
       snapshot.players,
       this.localPlayerId,
       this.records.muted,
-      this.records.forceTouch
+      this.records.forceTouch,
+      snapshot.bannerText ?? null,
+      this.netMode === 'host' && this.peer.isConnected
     );
-    this.renderer.render(this.sim.floorData, snapshot, this.localPlayerId, nowMs / 1000);
+    this.renderer.render(this.sim.floorData, snapshot, this.localPlayerId, nowMs / 1000, false);
   }
 }
 

@@ -112,18 +112,18 @@ export const WEAPON_CATEGORY_META: Record<
   WeaponCategory,
   { label: string; icon: string; attackCooldown: number; attackRange: number; skillCooldown: number }
 > = {
-  sword: { label: '剣', icon: 'icon_sword.png', attackCooldown: 0.44, attackRange: 92, skillCooldown: 4.6 },
-  axe: { label: '斧・大槌', icon: 'icon_axe.png', attackCooldown: 0.64, attackRange: 98, skillCooldown: 5.4 },
-  spear: { label: '槍', icon: 'icon_spear.png', attackCooldown: 0.48, attackRange: 155, skillCooldown: 4.8 },
-  whip: { label: 'ムチ', icon: 'icon_whip.png', attackCooldown: 0.5, attackRange: 126, skillCooldown: 5.0 },
-  staff: { label: '炎の杖', icon: 'icon_staff.png', attackCooldown: 0.54, attackRange: 270, skillCooldown: 5.2 },
-  ice_staff: { label: '氷の杖', icon: 'icon_ice_staff.png', attackCooldown: 0.56, attackRange: 280, skillCooldown: 5.6 },
-  thunder_staff: { label: '雷の杖', icon: 'icon_thunder_staff.png', attackCooldown: 0.62, attackRange: 270, skillCooldown: 5.8 },
-  holy_staff: { label: '聖なる杖', icon: 'icon_holy_staff.png', attackCooldown: 0.54, attackRange: 250, skillCooldown: 7.2 },
-  bow: { label: '弓・ブーメラン', icon: 'icon_bow.png', attackCooldown: 0.4, attackRange: 300, skillCooldown: 5.0 },
-  claw: { label: 'ツメ・短剣', icon: 'icon_claw.png', attackCooldown: 0.28, attackRange: 76, skillCooldown: 4.2 },
-  orb: { label: '魔導オーブ', icon: 'icon_orb.png', attackCooldown: 0.35, attackRange: 120, skillCooldown: 7.0 },
-  bomb: { label: '爆弾・投擲', icon: 'icon_bomb.png', attackCooldown: 0.78, attackRange: 250, skillCooldown: 6.2 }
+  sword: { label: '剣', icon: 'icon_sword.png', attackCooldown: 0.42, attackRange: 96, skillCooldown: 4.4 },
+  axe: { label: '斧・大槌', icon: 'icon_axe.png', attackCooldown: 0.62, attackRange: 102, skillCooldown: 5.2 },
+  spear: { label: '槍', icon: 'icon_spear.png', attackCooldown: 0.46, attackRange: 162, skillCooldown: 4.6 },
+  whip: { label: 'ムチ', icon: 'icon_whip.png', attackCooldown: 0.48, attackRange: 132, skillCooldown: 4.8 },
+  staff: { label: '炎の杖', icon: 'icon_staff.png', attackCooldown: 0.56, attackRange: 270, skillCooldown: 5.4 },
+  ice_staff: { label: '氷の杖', icon: 'icon_ice_staff.png', attackCooldown: 0.58, attackRange: 280, skillCooldown: 5.8 },
+  thunder_staff: { label: '雷の杖', icon: 'icon_thunder_staff.png', attackCooldown: 0.74, attackRange: 270, skillCooldown: 6.4 },
+  holy_staff: { label: '聖なる杖', icon: 'icon_holy_staff.png', attackCooldown: 0.58, attackRange: 250, skillCooldown: 9.0 },
+  bow: { label: '弓・ブーメラン', icon: 'icon_bow.png', attackCooldown: 0.42, attackRange: 300, skillCooldown: 5.2 },
+  claw: { label: 'ツメ・短剣', icon: 'icon_claw.png', attackCooldown: 0.27, attackRange: 80, skillCooldown: 4.0 },
+  orb: { label: '魔導オーブ', icon: 'icon_orb.png', attackCooldown: 0.46, attackRange: 120, skillCooldown: 7.4 },
+  bomb: { label: '爆弾・投擲', icon: 'icon_bomb.png', attackCooldown: 0.82, attackRange: 250, skillCooldown: 6.4 }
 };
 
 function w(
@@ -137,6 +137,8 @@ function w(
   extra: Partial<EquipmentTemplate> = {}
 ): EquipmentTemplate {
   const meta = WEAPON_CATEGORY_META[cat];
+  const isMelee =
+    cat === 'sword' || cat === 'axe' || cat === 'spear' || cat === 'whip' || cat === 'claw';
   return {
     templateId,
     name,
@@ -149,7 +151,7 @@ function w(
     skillCooldown: extra.skillCooldown ?? meta.skillCooldown,
     attackCooldown: extra.attackCooldown ?? meta.attackCooldown,
     attackRange: extra.attackRange ?? meta.attackRange,
-    atkBonus,
+    atkBonus: isMelee ? Math.round(atkBonus * 1.15) : atkBonus,
     defBonus: extra.defBonus ?? 0,
     hpBonus: extra.hpBonus ?? 0,
     spdBonus: extra.spdBonus ?? 0,
@@ -406,22 +408,50 @@ const AFFIX_POOL: Array<{ kind: AffixKind; label: string; min: number; max: numb
 
 let uidCounter = 1;
 
+/**
+ * Ver 3.0 階層ゲート付きレアリティ排出カーブ
+ * - B1〜2F: N/R中心（UR・伝説なし、SSRごく稀）
+ * - B3〜4F: UR解放（低確率）
+ * - B5〜7F: 伝説解放（ごく稀）
+ * - B8F〜: 本格ハクスラ帯
+ */
 export function rollItemRarity(
   floor: number,
   chestSource: ChestRarity,
   luckLevel: number,
   rng: Rng
 ): ItemRarity {
-  const luckBonus = luckLevel * 0.035;
-  const floorBonus = Math.min(0.28, (floor - 1) * 0.025);
-  const chestBonus = chestSource === 'gold' ? 0.34 : chestSource === 'silver' ? 0.16 : 0;
-  const score = rng.next() + luckBonus + floorBonus * 0.7 + chestBonus;
+  const luckShift = luckLevel * 0.03;
+  const chestShift = chestSource === 'gold' ? 0.24 : chestSource === 'silver' ? 0.11 : 0;
+  const r = Math.min(0.999, rng.next() + luckShift + chestShift);
 
-  if (score >= 1.24) return 'LEGEND';
-  if (score >= 1.07) return 'UR';
-  if (score >= 0.88) return 'SSR';
-  if (score >= 0.68) return 'SR';
-  if (score >= 0.4) return 'R';
+  if (floor <= 2) {
+    if (r >= 0.94) return 'SSR';
+    if (r >= 0.78) return 'SR';
+    if (r >= 0.44) return 'R';
+    return 'N';
+  }
+  if (floor <= 4) {
+    if (r >= 0.96) return 'UR';
+    if (r >= 0.85) return 'SSR';
+    if (r >= 0.63) return 'SR';
+    if (r >= 0.31) return 'R';
+    return 'N';
+  }
+  if (floor <= 7) {
+    if (r >= 0.97) return 'LEGEND';
+    if (r >= 0.89) return 'UR';
+    if (r >= 0.72) return 'SSR';
+    if (r >= 0.46) return 'SR';
+    if (r >= 0.2) return 'R';
+    return 'N';
+  }
+  const deepBonus = Math.min(0.08, (floor - 7) * 0.012);
+  if (r >= 0.94 - deepBonus) return 'LEGEND';
+  if (r >= 0.78 - deepBonus) return 'UR';
+  if (r >= 0.56) return 'SSR';
+  if (r >= 0.3) return 'SR';
+  if (r >= 0.12) return 'R';
   return 'N';
 }
 

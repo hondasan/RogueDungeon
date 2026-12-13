@@ -26,7 +26,9 @@ export class HudView {
     players: PlayerState[],
     localPlayerId: string,
     muted: boolean,
-    forceTouch: boolean
+    forceTouch: boolean,
+    bannerText: string | null = null,
+    isCoopConnected = false
   ): void {
     const me = players.find((p) => p.id === localPlayerId) ?? players[0];
     if (!me) return;
@@ -61,6 +63,10 @@ export class HudView {
         </div>`
       : '';
 
+    const bannerHtml = bannerText
+      ? `<div class="hud-alert-banner">${escapeHtml(bannerText)}</div>`
+      : '';
+
     const html = `
       <div class="hud-top">
         <div>
@@ -81,6 +87,7 @@ export class HudView {
         </div>
 
         <div class="hud-center-badge">
+          ${isCoopConnected ? '<span class="p2p-dot" title="P2P接続中">●P2P</span>' : ''}
           <span>B${floor}F <small style="font-weight:500;color:#cbd5e1;">${escapeHtml(getBiomeLabel(biome))}</small></span>
           <span class="hud-wave-pill">W${waveCount} <small>(${nextWaveSec}s)</small></span>
           <button type="button" class="hud-mini-btn" data-hud="mute">${muted ? '🔇' : '🔊'}</button>
@@ -88,6 +95,8 @@ export class HudView {
           <button type="button" class="hud-mini-btn" data-hud="quit">中断</button>
         </div>
       </div>
+
+      ${bannerHtml}
 
       <div class="hud-pc-hint">
         移動: WASD/矢印 ｜ 攻撃・スキル: フルオート（2武器同時） ｜ やくそう: Space/E/H

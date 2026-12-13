@@ -227,18 +227,27 @@ export function spawnEnemyForFloor(
   const rank = getRankModifier(floor);
 
   const isMetal = !isElite && floor >= 2 && arch.kind === 'slime' && rng.chance(0.05);
-  const floorGrowth = Math.pow(1.22, floor - 1);
-  const coopMul = playerCount > 1 ? 1.38 : 1.0;
+  // Ver 3.0: 階層成長カーブ強化 & 2人協力プレイ時の容赦ない専用スケーリング（HP 2.3倍 / 攻撃 1.32倍）
+  const floorGrowth = Math.pow(1.25, floor - 1);
+  const coopHpMul = playerCount > 1 ? 2.3 : 1.0;
+  const coopAtkMul = playerCount > 1 ? 1.32 : 1.0;
   const eliteHpMul = isElite ? 2.4 : 1.0;
   const eliteAtkMul = isElite ? 1.25 : 1.0;
 
-  // Ver 2.1: しっかり歯ごたえ型（HP・攻撃・速度 約+25%底上げ）
   const hp = isMetal
     ? 16 + floor * 2
     : Math.round(
-        arch.baseHp * 1.25 * floorGrowth * rank.statMul * coopMul * eliteHpMul * rng.float(0.92, 1.08)
+        arch.baseHp *
+          1.25 *
+          floorGrowth *
+          rank.statMul *
+          coopHpMul *
+          eliteHpMul *
+          rng.float(0.92, 1.08)
       );
-  const atk = Math.round(arch.baseAtk * 1.25 * Math.pow(1.17, floor - 1) * rank.statMul * eliteAtkMul);
+  const atk = Math.round(
+    arch.baseAtk * 1.25 * Math.pow(1.19, floor - 1) * rank.statMul * coopAtkMul * eliteAtkMul
+  );
   const def = isMetal
     ? 999
     : Math.round(arch.baseDef * Math.pow(1.14, floor - 1) * rank.statMul);

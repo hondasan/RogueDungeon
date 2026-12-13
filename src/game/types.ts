@@ -178,6 +178,7 @@ export interface PlayerState {
   campBag: EquipmentItem[];
   campShop: CampShopOffer[];
   campSoldGold: number;
+  campRerollCount: number;
   campReady: boolean;
 }
 
@@ -342,6 +343,23 @@ export interface VisualEffect {
   maxLife: number;
 }
 
+export interface SpikeTrap {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  phaseOffset: number;
+  state: 'idle' | 'warn' | 'active';
+}
+
+export interface HealingFountain {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  usedBy: string[];
+}
+
 export interface RoomRect {
   id: number;
   x: number;
@@ -365,6 +383,8 @@ export interface FloorData {
   spawnPoint: { x: number; y: number };
   stairsPoint: { x: number; y: number };
   chests: MapChest[];
+  traps: SpikeTrap[];
+  fountains: HealingFountain[];
 }
 
 export interface SfxEvent {
@@ -402,11 +422,15 @@ export interface SimulationSnapshot {
   hazards: HazardZone[];
   lightnings: LightningBolt[];
   chests: MapChest[];
+  traps: SpikeTrap[];
+  fountains: HealingFountain[];
   drops: FloorDrop[];
   effects: VisualEffect[];
   floatingTexts: FloatingText[];
   sfxEvents: SfxEvent[];
   exploredDiff?: number[];
+  exploredBits?: number[];
+  bannerText?: string | null;
 }
 
 export type NetMessage =
@@ -415,7 +439,7 @@ export type NetMessage =
   | { type: 'start_gacha'; seed: number }
   | { type: 'gacha_roll' }
   | { type: 'gacha_state'; players: PlayerState[] }
-  | { type: 'floor_init'; floor: number; seed: number; players: PlayerState[] }
+  | { type: 'floor_init'; floor: number; seed: number; players: PlayerState[]; exploredBits: number[] }
   | { type: 'input'; input: PlayerInput }
   | { type: 'snapshot'; snapshot: SimulationSnapshot }
   | { type: 'camp_enter'; floor: number; players: PlayerState[] }
@@ -425,6 +449,7 @@ export type NetMessage =
   | { type: 'camp_sell_all' }
   | { type: 'camp_auto_equip' }
   | { type: 'camp_buy_shop'; offerId: string }
+  | { type: 'camp_reroll_shop' }
   | { type: 'camp_ready'; ready: boolean }
   | { type: 'camp_state'; players: PlayerState[] }
   | { type: 'gameover'; floor: number; players: PlayerState[] }

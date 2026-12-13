@@ -8,8 +8,8 @@ import {
 } from '../data/equipment';
 import { spawnEnemyForFloor } from '../data/enemies';
 import { rollStartGacha } from '../data/gacha';
-import { rollCampShopOffers } from '../data/passives';
-import { TILE_SIZE, generateDungeon } from './dungeonGenerator';
+import { getShopRerollCost, rollCampShopOffers } from '../data/passives';
+import { TILE_SIZE, generateDungeon, packExplored } from './dungeonGenerator';
 import { createRng, type Rng } from './rng';
 import type {
   ChestRarity,
@@ -57,12 +57,15 @@ export class GameSimulation {
 
   public waveCount = 1;
   public waveTimer = 12;
+  public bannerText: string | null = null;
+  private bannerTimer = 0;
 
   private rng: Rng;
   private inputs = new Map<string, PlayerInput>();
   private prevInputs = new Map<string, PlayerInput>();
   private entityCounter = 1;
-  private newlyExplored: number[] = [];
+  private pendingNetExplored: number[] = [];
+  private pendingNetSfx: SfxEvent[] = [];
   private orbHitCooldowns = new Map<string, number>();
 
   constructor(
@@ -134,6 +137,7 @@ export class GameSimulation {
         campBag: [],
         campShop: [],
         campSoldGold: 0,
+        campRerollCount: 0,
         campReady: false
       };
     });
@@ -192,8 +196,15 @@ export class GameSimulation {
     this.effects = [];
     this.floatingTexts = [];
     this.orbHitCooldowns.clear();
+    this.pendingNetExplored = [];
+    this.pendingNetSfx = [];
+    this.sfxQueue = [];
     this.waveCount = 1;
-    this.waveTimer = 12;
+    this.waveTimer = this.isCoop ? 10 : 12;
+    this.bannerText = this.isCoop
+      ? `B${floor}F 開始！2人協力：強敵＆増援に注意！`
+      : `B${floor}F 開始！`;
+    this.bannerTimer = 2.4;
 
     this.players.forEach((p, idx) => {
       const offsetX = this.players.length > 1 ? (idx === 0 ? -22 : 22) : 0;
@@ -219,12 +230,12 @@ export class GameSimulation {
       this.revealAround(p.x, p.y, 4);
     });
 
-    // サバイバー感が出る初期配置（広い部屋に合わせて3〜5体）
+    // 初期配置：ソロは部屋ごと3〜5体、2人協力時は1.55倍
     const rooms = this.floorData.rooms;
     for (let i = 1; i < rooms.length; i++) {
       const r = rooms[i];
       const baseCount = this.rng.int(3, 5) + Math.min(2, Math.floor((floor - 1) / 3));
-      const count = this.isCoop ? baseCount + 1 : baseCount;
+      const count = this.isCoop ? Math.round(baseCount * 1.55) : baseCount;
       for (let c = 0; c < count; c++) {
         const tx = this.rng.int(r.x + 1, r.x + r.w - 2);
         const ty = this.rng.int(r.y + 1, r.y + r.h - 2);
@@ -232,6 +243,15 @@ export class GameSimulation {
         const ey = (ty + 0.5) * TILE_SIZE;
         this.enemies.push(spawnEnemyForFloor(floor, ex, ey, this.rng, this.players.length, false));
       }
+    }
+
+    // 階段部屋ガーディアン（エリート常駐：ソロ1体／2人2体）
+    const guardianCount = this.isCoop ? 2 : 1;
+    for (let g = 0; g < guardianCount; g++) {
+      const angle = (Math.PI * 2 * g) / guardianCount + 0.4;
+      const gx = this.floorData.stairsPoint.x + Math.cos(angle) * 44;
+      const gy = this.floorData.stairsPoint.y + Math.sin(angle) * 44;
+      this.enemies.push(spawnEnemyForFloor(floor, gx, gy, this.rng, this.players.length, true));
     }
   }
 
@@ -423,6 +443,22 @@ export class GameSimulation {
     return true;
   }
 
+  public rerollCampShop(playerId: string): boolean {
+    if (this.phase !== 'camp') return false;
+    const p = this.players.find((pl) => pl.id === playerId);
+    if (!p) return false;
+    const cost = getShopRerollCost(this.floor + 1, p.campRerollCount);
+    if (p.gold < cost) return false;
+
+    p.gold -= cost;
+    p.campRerollCount += 1;
+    const rerollRng = createRng(
+      (this.runSeed ^ (this.floor * 3571) ^ (p.campRerollCount * 8191) ^ (p.colorIndex * 131)) >>> 0
+    );
+    p.campShop = rollCampShopOffers(this.floor + 1, rerollRng);
+    return true;
+  }
+
   public setCampReady(playerId: string, ready: boolean): boolean {
     if (this.phase !== 'camp') return false;
     const p = this.players.find((pl) => pl.id === playerId);
@@ -451,10 +487,16 @@ export class GameSimulation {
     if (this.phase !== 'exploring') return;
     this.tick++;
 
+    if (this.bannerTimer > 0) {
+      this.bannerTimer = Math.max(0, this.bannerTimer - dt);
+      if (this.bannerTimer <= 0) this.bannerText = null;
+    }
+
     this.updateWaveSpawner(dt);
     this.updatePlayers(dt);
     this.updateEnemies(dt);
     this.resolveEntityCollisions();
+    this.updateGimmicks(dt);
     this.updateProjectiles(dt);
     this.updateHazards(dt);
     this.updateDrops(dt);
@@ -472,19 +514,28 @@ export class GameSimulation {
     this.waveTimer -= dt;
     if (this.waveTimer > 0) return;
 
-    this.waveTimer = 12;
+    this.waveTimer = this.isCoop ? 10 : 12;
     this.waveCount += 1;
 
     const alive = this.players.filter((p) => !p.downed);
     if (alive.length === 0) return;
 
-    // 全体上限65体を超えない範囲で増援湧き
-    const roomBudget = Math.max(0, 65 - this.enemies.length);
-    const spawnCount = Math.min(roomBudget, Math.min(16, 5 + this.floor + this.waveCount));
+    const maxEnemies = this.isCoop ? 85 : 65;
+    const roomBudget = Math.max(0, maxEnemies - this.enemies.length);
+    const baseSpawn = Math.min(16, 5 + this.floor + this.waveCount);
+    const spawnCount = Math.min(
+      roomBudget,
+      this.isCoop ? Math.min(24, Math.round(baseSpawn * 1.55)) : baseSpawn
+    );
     if (spawnCount <= 0) return;
 
     const anchor = this.rng.pick(alive);
-    this.pushFloatingText(anchor.x, anchor.y - 44, `増援ウェーブ ${this.waveCount} 到来！`, '#fb923c', 16);
+    const hasElites = this.waveCount >= 2;
+    this.bannerText = hasElites
+      ? `⚠ 強敵エリート＆増援ウェーブ ${this.waveCount} 到来！`
+      : `⚠ 増援ウェーブ ${this.waveCount} 到来！`;
+    this.bannerTimer = 2.6;
+    this.pushFloatingText(anchor.x, anchor.y - 44, `増援ウェーブ ${this.waveCount}！`, '#fb923c', 16);
 
     const floorTiles: Array<{ x: number; y: number }> = [];
     for (let ty = 1; ty < this.floorData.height - 1; ty++) {
@@ -500,9 +551,10 @@ export class GameSimulation {
     }
 
     if (floorTiles.length === 0) return;
+    const eliteLimit = this.isCoop ? 2 : 1;
     for (let i = 0; i < spawnCount; i++) {
       const spot = this.rng.pick(floorTiles);
-      const makeElite = this.waveCount >= 2 && i === 0;
+      const makeElite = hasElites && i < eliteLimit;
       this.enemies.push(
         spawnEnemyForFloor(this.floor, spot.x, spot.y, this.rng, this.players.length, makeElite)
       );
@@ -616,7 +668,7 @@ export class GameSimulation {
       }
     }
 
-    // 2人協力時の蘇生
+    // 2人協力時の蘇生（3.0秒・復帰HP35%）
     if (this.players.length > 1) {
       for (const target of this.players) {
         if (!target.downed) {
@@ -630,12 +682,12 @@ export class GameSimulation {
             Math.hypot(other.x - target.x, other.y - target.y) <= 78
         );
         if (rescuer) {
-          target.reviveProgress = Math.min(1, target.reviveProgress + dt / 2.5);
+          target.reviveProgress = Math.min(1, target.reviveProgress + dt / 3.0);
           if (target.reviveProgress >= 1) {
             target.downed = false;
             target.reviveProgress = 0;
-            target.hp = Math.max(1, Math.round(target.maxHp * 0.4));
-            target.invulnTimer = 1.6;
+            target.hp = Math.max(1, Math.round(target.maxHp * 0.35));
+            target.invulnTimer = 1.2;
             this.pushFloatingText(target.x, target.y - 26, 'ふっかつ！', '#fde047', 18);
             this.pushSfx('revive');
           }
@@ -674,17 +726,17 @@ export class GameSimulation {
         const key = `${p.id}_${e.id}`;
         if (this.orbHitCooldowns.has(key)) continue;
         if (Math.hypot(e.x - ox, e.y - oy) <= e.radius + 14) {
-          this.orbHitCooldowns.set(key, p.orbBurstTimer > 0 ? 0.22 : 0.38);
+          this.orbHitCooldowns.set(key, p.orbBurstTimer > 0 ? 0.26 : 0.46);
           const isCrit = this.rng.chance(stats.critChance);
           this.damageEnemy(
             p,
             e,
-            Math.round(atkPower * (hasMain && hasSub ? 1.15 : 0.92)),
+            Math.round(atkPower * (hasMain && hasSub ? 1.1 : 0.88)),
             isCrit,
             stats.critDmgMul,
             stats.lifesteal,
             stats.killHeal,
-            90,
+            35,
             ang + Math.PI / 2
           );
         }
@@ -717,30 +769,30 @@ export class GameSimulation {
     switch (cat) {
       case 'sword':
         this.pushSfx('slash');
-        this.meleeArcDamage(p, atkPower, p.aimAngle, Math.PI * 0.78, 92 * rangeMul, isCrit, stats, 175, '#fef08a');
+        this.meleeArcDamage(p, atkPower, p.aimAngle, Math.PI * 0.78, 96 * rangeMul, isCrit, stats, 225, '#fef08a');
         break;
       case 'axe':
         this.pushSfx('axe');
-        this.meleeArcDamage(p, Math.round(atkPower * 1.28), p.aimAngle, Math.PI * 0.9, 98 * rangeMul, isCrit, stats, 250, '#fdba74');
+        this.meleeArcDamage(p, Math.round(atkPower * 1.28), p.aimAngle, Math.PI * 0.9, 102 * rangeMul, isCrit, stats, 300, '#fdba74');
         break;
       case 'spear':
         this.pushSfx('slash');
-        this.lineThrustDamage(p, Math.round(atkPower * 1.1), p.aimAngle, 158 * rangeMul, 34 * rangeMul, isCrit, stats, '#e2e8f0');
+        this.lineThrustDamage(p, Math.round(atkPower * 1.1), p.aimAngle, 162 * rangeMul, 34 * rangeMul, isCrit, stats, '#e2e8f0');
         break;
       case 'whip':
         this.pushSfx('slash');
-        this.meleeArcDamage(p, Math.round(atkPower * 0.94), p.aimAngle, Math.PI * 1.35, 126 * rangeMul, isCrit, stats, 130, '#fbbf24');
+        this.meleeArcDamage(p, Math.round(atkPower * 0.96), p.aimAngle, Math.PI * 1.35, 132 * rangeMul, isCrit, stats, 195, '#fbbf24');
         break;
       case 'claw':
         this.pushSfx('claw');
-        this.meleeArcDamage(p, Math.round(atkPower * 0.8), p.aimAngle, Math.PI * 0.65, 76 * rangeMul, isCrit, stats, 90, '#67e8f9');
+        this.meleeArcDamage(p, Math.round(atkPower * 0.84), p.aimAngle, Math.PI * 0.65, 80 * rangeMul, isCrit, stats, 135, '#67e8f9');
         break;
       case 'staff': {
         this.pushSfx('magic');
         const count = 1 + stats.extraProj;
         for (let i = 0; i < count; i++) {
           const offset = (i - (count - 1) / 2) * 0.16;
-          this.spawnProjectile(p, 'magic_bolt', p.aimAngle + offset, 390, Math.round(atkPower * 1.02), isCrit, stats, '#f97316', 1.15, false);
+          this.spawnProjectile(p, 'magic_bolt', p.aimAngle + offset, 390, Math.round(atkPower * 1.0), isCrit, stats, '#f97316', 1.15, false);
         }
         break;
       }
@@ -749,13 +801,13 @@ export class GameSimulation {
         const count = 1 + stats.extraProj;
         for (let i = 0; i < count; i++) {
           const offset = (i - (count - 1) / 2) * 0.16;
-          this.spawnProjectile(p, 'ice_bolt', p.aimAngle + offset, 410, Math.round(atkPower * 0.95), isCrit, stats, '#38bdf8', 1.1, true);
+          this.spawnProjectile(p, 'ice_bolt', p.aimAngle + offset, 410, Math.round(atkPower * 0.94), isCrit, stats, '#38bdf8', 1.1, true);
         }
         break;
       }
       case 'thunder_staff':
         this.pushSfx('thunder');
-        this.fireChainLightning(p, Math.round(atkPower * 1.05), 3 + stats.extraProj, isCrit, stats, '#fde047');
+        this.fireChainLightning(p, Math.round(atkPower * 0.98), 2 + stats.extraProj, isCrit, stats, '#fde047');
         break;
       case 'holy_staff':
         this.pushSfx('holy');
@@ -881,19 +933,19 @@ export class GameSimulation {
       }
       case 'thunder_staff':
         this.pushSfx('thunder');
-        this.fireChainLightning(p, Math.round(atkPower * 1.85), 5 + stats.extraProj, true, stats, '#38bdf8');
+        this.fireChainLightning(p, Math.round(atkPower * 1.65), 4 + stats.extraProj, true, stats, '#38bdf8');
         break;
       case 'holy_staff': {
         this.pushSfx('holy');
         const healRadius = 210 * rMul;
-        const healRatio = 0.32 + weapon.tier * 0.035;
+        const healRatio = 0.24 + weapon.tier * 0.02;
         this.effects.push({ id: this.nextId('fx'), kind: 'heal_area', x: p.x, y: p.y, radius: healRadius, angle: 0, color: '#4ade80', life: 0.7, maxLife: 0.7 });
         for (const ally of this.players) {
           if (ally.downed) continue;
           if (Math.hypot(ally.x - p.x, ally.y - p.y) <= healRadius) {
-            const amount = Math.max(12, Math.round(ally.maxHp * healRatio));
+            const amount = Math.max(10, Math.round(ally.maxHp * healRatio));
             ally.hp = Math.min(ally.maxHp, ally.hp + amount);
-            ally.defBuffTimer = 5.0;
+            ally.defBuffTimer = 4.0;
             this.pushFloatingText(ally.x, ally.y - 26, `+${amount} 癒し!`, '#4ade80', 17);
           }
         }
@@ -1191,17 +1243,21 @@ export class GameSimulation {
       });
     }
 
-    // 完全個別宝箱ドロップ（エリート/ミミック/メタルは100%、通常22%）
-    const chestDrop = enemy.isElite || enemy.isMetal || enemy.kind === 'mimic' || this.rng.chance(0.22);
+    // 完全個別宝箱ドロップ（エリート70%、ミミック/メタル100%、通常6%へ適正化）
+    const chestDrop =
+      enemy.isMetal ||
+      enemy.kind === 'mimic' ||
+      (enemy.isElite && this.rng.chance(0.7)) ||
+      this.rng.chance(0.06);
     if (chestDrop) {
       const goldChance =
         enemy.isElite || enemy.kind === 'mimic' || enemy.isMetal
-          ? 0.48
-          : Math.min(0.22, 0.05 + (this.floor - 1) * 0.02);
+          ? 0.4
+          : Math.min(0.18, 0.04 + (this.floor - 1) * 0.02);
       const silverChance =
         enemy.isElite || enemy.kind === 'mimic' || enemy.isMetal
-          ? 0.52
-          : Math.min(0.4, 0.22 + (this.floor - 1) * 0.02);
+          ? 0.6
+          : Math.min(0.36, 0.2 + (this.floor - 1) * 0.02);
 
       for (const pl of this.players) {
         const roll = this.rng.next();
@@ -1399,8 +1455,10 @@ export class GameSimulation {
           );
         }
         e.actionTimer -= dt;
-        if (e.actionTimer <= 0 && bestDist < 340) {
-          e.actionTimer = e.aiType === 'mage3' ? 2.2 : 1.9;
+        if (e.actionTimer <= 0 && bestDist < 360) {
+          const baseCd = e.aiType === 'mage3' ? 2.2 : 1.9;
+          e.actionTimer = this.isCoop ? baseCd * 0.8 : baseCd;
+          const boltSpeed = this.isCoop ? 275 : 235;
           const shots = e.aiType === 'mage3' ? [-0.26, 0, 0.26] : [0];
           for (const off of shots) {
             this.projectiles.push({
@@ -1410,8 +1468,8 @@ export class GameSimulation {
               kind: 'enemy_bolt',
               x: e.x,
               y: e.y,
-              vx: Math.cos(angle + off) * 235,
-              vy: Math.sin(angle + off) * 235,
+              vx: Math.cos(angle + off) * boltSpeed,
+              vy: Math.sin(angle + off) * boltSpeed,
               radius: 7,
               damage: e.atk,
               isCrit: false,
@@ -1434,9 +1492,9 @@ export class GameSimulation {
         }
         e.actionTimer -= dt;
         if (e.actionTimer <= 0 && bestDist < 380) {
-          e.actionTimer = 4.6;
+          e.actionTimer = this.isCoop ? 3.8 : 4.6;
           // 雑魚召喚＋4方向弾
-          if (this.enemies.length < 52) {
+          if (this.enemies.length < (this.isCoop ? 75 : 55)) {
             for (let k = 0; k < 2; k++) {
               const s = spawnEnemyForFloor(
                 Math.max(1, this.floor - 2),
@@ -1449,6 +1507,7 @@ export class GameSimulation {
               this.enemies.push(s);
             }
           }
+          const boltSpd = this.isCoop ? 245 : 210;
           for (let k = 0; k < 4; k++) {
             const a = angle + (Math.PI * 2 * k) / 4;
             this.projectiles.push({
@@ -1458,8 +1517,8 @@ export class GameSimulation {
               kind: 'enemy_bolt',
               x: e.x,
               y: e.y,
-              vx: Math.cos(a) * 210,
-              vy: Math.sin(a) * 210,
+              vx: Math.cos(a) * boltSpd,
+              vy: Math.sin(a) * boltSpd,
               radius: 8,
               damage: e.atk,
               isCrit: false,
@@ -1659,7 +1718,7 @@ export class GameSimulation {
                 pr.critDmgMul ?? ownerStats.critDmgMul,
                 pr.lifesteal ?? ownerStats.lifesteal,
                 ownerStats.killHeal,
-                95,
+                48,
                 Math.atan2(pr.vy, pr.vx)
               );
             }
@@ -1871,6 +1930,7 @@ export class GameSimulation {
       p.hp = Math.min(p.maxHp, Math.max(1, p.hp) + healAmount);
       p.campReady = false;
       p.campSoldGold = 0;
+      p.campRerollCount = 0;
 
       const stats = calcPlayerStats(p.level, p.equipment, p.passives);
       const chests: ChestRarity[] =
@@ -1967,7 +2027,54 @@ export class GameSimulation {
         const idx = ty * this.floorData.width + tx;
         if (this.floorData.explored[idx] === 0) {
           this.floorData.explored[idx] = 1;
-          this.newlyExplored.push(idx);
+          this.pendingNetExplored.push(idx);
+        }
+      }
+    }
+  }
+
+  private updateGimmicks(dt: number): void {
+    const timeSec = this.tick / 60;
+    // 1. トゲ床トラップ（4.5秒周期: 0..2.6 idle / 2.6..3.4 warn / 3.4..4.5 active）
+    for (const trap of this.floorData.traps) {
+      const cycle = (timeSec + trap.phaseOffset) % 4.5;
+      trap.state = cycle < 2.6 ? 'idle' : cycle < 3.4 ? 'warn' : 'active';
+      if (trap.state !== 'active') continue;
+
+      for (const p of this.players) {
+        if (!p.downed && Math.hypot(p.x - trap.x, p.y - trap.y) <= trap.radius + p.radius * 0.6) {
+          this.damagePlayer(p, Math.round((11 + this.floor * 3) * (this.isCoop ? 1.2 : 1)));
+        }
+      }
+
+      // 敵にも0.5秒間隔でダメージが入る（誘導戦術が可能！）
+      for (const e of [...this.enemies]) {
+        const key = `trap_${trap.id}_${e.id}`;
+        const curCd = this.orbHitCooldowns.get(key) ?? 0;
+        if (curCd > 0) {
+          this.orbHitCooldowns.set(key, Math.max(0, curCd - dt));
+          continue;
+        }
+        if (Math.hypot(e.x - trap.x, e.y - trap.y) <= trap.radius + e.radius * 0.7) {
+          this.orbHitCooldowns.set(key, 0.5);
+          const owner = this.players.find((pl) => !pl.downed) ?? this.players[0];
+          if (owner) {
+            this.damageEnemy(owner, e, 10 + this.floor * 4, false, 1.5, 0, 0, 0, 0);
+          }
+        }
+      }
+    }
+
+    // 2. 癒しの泉（各プレイヤー1回ずつ HP30% 回復）
+    for (const f of this.floorData.fountains) {
+      for (const p of this.players) {
+        if (p.downed || f.usedBy.includes(p.id)) continue;
+        if (Math.hypot(p.x - f.x, p.y - f.y) <= f.radius + p.radius) {
+          f.usedBy.push(p.id);
+          const heal = Math.max(12, Math.round(p.maxHp * 0.3));
+          p.hp = Math.min(p.maxHp, p.hp + heal);
+          this.pushFloatingText(p.x, p.y - 28, `癒しの泉 +${heal}`, '#38bdf8', 16);
+          this.pushSfx('potion');
         }
       }
     }
@@ -1988,11 +2095,20 @@ export class GameSimulation {
 
   private pushSfx(type: SfxEvent['type']): void {
     this.sfxQueue.push({ type });
+    if (this.isCoop) {
+      this.pendingNetSfx.push({ type });
+    }
   }
 
-  public consumeSnapshot(): SimulationSnapshot {
-    const sfxEvents = this.sfxQueue.splice(0, this.sfxQueue.length);
-    const exploredDiff = this.newlyExplored.splice(0, this.newlyExplored.length);
+  public getExploredBits(): number[] {
+    return packExplored(this.floorData.explored);
+  }
+
+  private buildSnapshotObject(
+    sfxEvents: SfxEvent[],
+    exploredDiff?: number[],
+    exploredBits?: number[]
+  ): SimulationSnapshot {
     return {
       tick: this.tick,
       floor: this.floor,
@@ -2006,11 +2122,40 @@ export class GameSimulation {
       hazards: structuredClone(this.hazards),
       lightnings: structuredClone(this.lightnings),
       chests: structuredClone(this.floorData.chests),
+      traps: structuredClone(this.floorData.traps),
+      fountains: structuredClone(this.floorData.fountains),
       drops: structuredClone(this.drops),
       effects: structuredClone(this.effects),
       floatingTexts: structuredClone(this.floatingTexts),
       sfxEvents,
-      exploredDiff: exploredDiff.length > 0 ? exploredDiff : undefined
+      exploredDiff: exploredDiff && exploredDiff.length > 0 ? exploredDiff : undefined,
+      exploredBits,
+      bannerText: this.bannerText
     };
+  }
+
+  /**
+   * 60Hz ローカル描画用（ネットワーク用の pendingNetExplored は絶対に消費しない！）
+   */
+  public buildLocalSnapshot(): SimulationSnapshot {
+    const sfxEvents = this.sfxQueue.splice(0, this.sfxQueue.length);
+    return this.buildSnapshotObject(sfxEvents);
+  }
+
+  /**
+   * 25Hz P2P送信用（前回送信以降に増えた全視界差分＆SFXを取り出し、必要に応じて全ビットパックも同梱）
+   */
+  public consumeNetworkSnapshot(includeFullExplored = false): SimulationSnapshot {
+    const sfxEvents = this.pendingNetSfx.splice(0, this.pendingNetSfx.length);
+    const exploredDiff = this.pendingNetExplored.splice(0, this.pendingNetExplored.length);
+    const exploredBits = includeFullExplored ? packExplored(this.floorData.explored) : undefined;
+    return this.buildSnapshotObject(sfxEvents, exploredDiff, exploredBits);
+  }
+
+  /**
+   * テスト・後方互換用エイリアス
+   */
+  public consumeSnapshot(): SimulationSnapshot {
+    return this.buildLocalSnapshot();
   }
 }

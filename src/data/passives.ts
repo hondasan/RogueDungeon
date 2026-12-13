@@ -26,6 +26,10 @@ export function getPassiveDef(id: PassiveId): PassiveDef {
   return PASSIVE_DEFS.find((p) => p.id === id) ?? PASSIVE_DEFS[0];
 }
 
+export function getShopRerollCost(floor: number, rerollCount: number): number {
+  return Math.round((28 + floor * 6) * Math.pow(1.45, rerollCount));
+}
+
 export function rollCampShopOffers(floor: number, rng: Rng): CampShopOffer[] {
   const pool = [...PASSIVE_DEFS];
   const offers: CampShopOffer[] = [];

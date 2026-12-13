@@ -1,5 +1,5 @@
 import { RARITY_META, calcPlayerStats, evaluateEquipmentPower } from '../data/equipment';
-import { getPassiveDef } from '../data/passives';
+import { getPassiveDef, getShopRerollCost } from '../data/passives';
 import type {
   EquipSlot,
   EquipmentItem,
@@ -404,6 +404,7 @@ export function renderCampScreen(
     onSwapWeapons: () => void;
     onSellAllBag: () => void;
     onBuyShop: (offerId: string) => void;
+    onRerollShop: () => void;
     onReady: () => void;
   }
 ): void {
@@ -539,14 +540,21 @@ export function renderCampScreen(
     <div class="camp-loot-list">${bagHtml}</div>
   `;
 
+  const rerollCost = getShopRerollCost(floor + 1, me.campRerollCount);
+  const canReroll = me.gold >= rerollCost;
   const shopTabBody = `
     <div class="camp-section-title" style="margin-top:4px;">
       <span>▼ キャンプ行商（所持ゴールド: 🪙${me.gold}G）</span>
-      ${
-        me.campBag.length > 0
-          ? `<button id="btn-sell-all-bag" type="button" class="dq-btn sm">未装備を売ってGを増やす (+${totalBagGold}G)</button>`
-          : ''
-      }
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button id="btn-reroll-shop" type="button" class="dq-btn sm ${canReroll ? 'blue' : 'ghost'}" ${canReroll ? '' : 'disabled'}>
+          🔄 品揃えリロール (${rerollCost}G)
+        </button>
+        ${
+          me.campBag.length > 0
+            ? `<button id="btn-sell-all-bag" type="button" class="dq-btn sm">未装備を売ってGを増やす (+${totalBagGold}G)</button>`
+            : ''
+        }
+      </div>
     </div>
     <div class="camp-shop-grid">${shopHtml}</div>
   `;
@@ -595,6 +603,7 @@ export function renderCampScreen(
   root.querySelector('#btn-swap-weapons')?.addEventListener('click', handlers.onSwapWeapons);
   root.querySelector('#btn-unequip-sub')?.addEventListener('click', handlers.onUnequipSub);
   root.querySelector('#btn-sell-all-bag')?.addEventListener('click', handlers.onSellAllBag);
+  root.querySelector('#btn-reroll-shop')?.addEventListener('click', handlers.onRerollShop);
 
   root.querySelectorAll('[data-equip-main]').forEach((btn) => {
     btn.addEventListener('click', () => {

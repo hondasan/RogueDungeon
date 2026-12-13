@@ -602,6 +602,28 @@ body {
   font-size: 11px;
 }
 
+.p2p-dot {
+  color: #4ade80;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.hud-alert-banner {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(127, 29, 29, 0.9);
+  border: 2px solid #fb923c;
+  color: #fef08a;
+  padding: 5px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+}
+
 .hud-mini-btn {
   background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 255, 255, 0.3);

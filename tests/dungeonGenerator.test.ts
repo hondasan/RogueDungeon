@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { generateDungeon, getBiomeForFloor } from '../src/game/dungeonGenerator';
+import {
+  generateDungeon,
+  getBiomeForFloor,
+  packExplored,
+  unpackExploredInto
+} from '../src/game/dungeonGenerator';
 
 function bfsReachable(tiles: number[], width: number, height: number, sx: number, sy: number): Set<number> {
   const visited = new Set<number>();
@@ -51,7 +56,9 @@ describe('generateDungeon', () => {
 
       const reachable = bfsReachable(d.tiles, d.width, d.height, sx, sy);
       expect(reachable.has(gy * d.width + gx)).toBe(true);
-      expect(d.chests.length).toBeGreaterThanOrEqual(3);
+      expect(d.chests.length).toBeGreaterThanOrEqual(2);
+      expect(d.chests.length).toBeLessThanOrEqual(3);
+      expect(d.traps.length).toBeGreaterThanOrEqual(1);
       if (floor === 1) {
         expect(d.width).toBe(44);
         expect(d.height).toBe(34);
@@ -60,6 +67,17 @@ describe('generateDungeon', () => {
         expect(d.height).toBe(46);
       }
     }
+  });
+
+  it('packExplored と unpackExploredInto で探索マップをロスなくビットパック復元できる', () => {
+    const d = generateDungeon(2, 12345);
+    d.explored[0] = 1;
+    d.explored[17] = 1;
+    d.explored[d.explored.length - 1] = 1;
+    const packed = packExplored(d.explored);
+    const target = new Array<number>(d.explored.length).fill(0);
+    unpackExploredInto(packed, target);
+    expect(target).toEqual(d.explored);
   });
 
   it('3階層ごとにバイオームが循環変化する', () => {

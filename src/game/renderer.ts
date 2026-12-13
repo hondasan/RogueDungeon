@@ -113,6 +113,7 @@ export class GameRenderer {
   private camX = 0;
   private camY = 0;
   private camInitialized = false;
+  private interpMap = new Map<string, { x: number; y: number }>();
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -121,13 +122,31 @@ export class GameRenderer {
 
   public resetCamera(): void {
     this.camInitialized = false;
+    this.interpMap.clear();
+  }
+
+  private getInterpPos(id: string, targetX: number, targetY: number, useInterp: boolean): { x: number; y: number } {
+    if (!useInterp) {
+      this.interpMap.set(id, { x: targetX, y: targetY });
+      return { x: targetX, y: targetY };
+    }
+    const prev = this.interpMap.get(id);
+    if (!prev || Math.hypot(targetX - prev.x, targetY - prev.y) > 120) {
+      const next = { x: targetX, y: targetY };
+      this.interpMap.set(id, next);
+      return next;
+    }
+    prev.x += (targetX - prev.x) * 0.34;
+    prev.y += (targetY - prev.y) * 0.34;
+    return prev;
   }
 
   public render(
     floorData: FloorData,
     snapshot: SimulationSnapshot,
     localPlayerId: string,
-    nowSec: number
+    nowSec: number,
+    useInterpolation = false
   ): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const viewW = this.canvas.clientWidth || window.innerWidth;
@@ -146,8 +165,17 @@ export class GameRenderer {
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    const localPlayer =
-      snapshot.players.find((p) => p.id === localPlayerId) ?? snapshot.players[0];
+    // ゲスト側は60fps滑らか位置補間
+    const players = snapshot.players.map((p) => {
+      const pos = this.getInterpPos(p.id, p.x, p.y, useInterpolation);
+      return { ...p, x: pos.x, y: pos.y };
+    });
+    const enemies = snapshot.enemies.map((e) => {
+      const pos = this.getInterpPos(e.id, e.x, e.y, useInterpolation);
+      return { ...e, x: pos.x, y: pos.y };
+    });
+
+    const localPlayer = players.find((p) => p.id === localPlayerId) ?? players[0];
 
     if (localPlayer) {
       if (!this.camInitialized) {
@@ -155,25 +183,29 @@ export class GameRenderer {
         this.camY = localPlayer.y;
         this.camInitialized = true;
       } else {
-        this.camX += (localPlayer.x - this.camX) * 0.16;
-        this.camY += (localPlayer.y - this.camY) * 0.16;
+        this.camX += (localPlayer.x - this.camX) * 0.18;
+        this.camY += (localPlayer.y - this.camY) * 0.18;
       }
     }
 
     ctx.fillStyle = this.getBiomeVoidColor(floorData.biome);
     ctx.fillRect(0, 0, viewW, viewH);
 
-    const offsetX = Math.round(viewW / 2 - this.camX);
-    const offsetY = Math.round(viewH / 2 - this.camY);
+    // iPad / デスクトップ / スマホ適正ズーム（画面シェイクなし）
+    const zoom = viewW >= 768 ? 1.12 : 0.96;
 
     ctx.save();
-    ctx.translate(offsetX, offsetY);
+    ctx.translate(viewW / 2, viewH / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-this.camX, -this.camY);
 
+    const halfW = viewW / (2 * zoom);
+    const halfH = viewH / (2 * zoom);
     const ts = floorData.tileSize;
-    const minTx = Math.max(0, Math.floor((this.camX - viewW / 2) / ts) - 1);
-    const maxTx = Math.min(floorData.width - 1, Math.ceil((this.camX + viewW / 2) / ts) + 1);
-    const minTy = Math.max(0, Math.floor((this.camY - viewH / 2) / ts) - 1);
-    const maxTy = Math.min(floorData.height - 1, Math.ceil((this.camY + viewH / 2) / ts) + 1);
+    const minTx = Math.max(0, Math.floor((this.camX - halfW) / ts) - 1);
+    const maxTx = Math.min(floorData.width - 1, Math.ceil((this.camX + halfW) / ts) + 1);
+    const minTy = Math.max(0, Math.floor((this.camY - halfH) / ts) - 1);
+    const maxTy = Math.min(floorData.height - 1, Math.ceil((this.camY + halfH) / ts) + 1);
 
     const floorTile = this.assets.get(`tile_${floorData.biome}_floor.png`);
     const wallTile = this.assets.get(`tile_${floorData.biome}_wall.png`);
@@ -194,6 +226,76 @@ export class GameRenderer {
           ctx.fillRect(px, py, ts, ts);
         }
       }
+    }
+
+    // ステージギミック：トゲ床トラップ
+    for (const trap of snapshot.traps ?? []) {
+      const tx = Math.floor(trap.x / ts);
+      const ty = Math.floor(trap.y / ts);
+      if (floorData.explored[ty * floorData.width + tx] === 0) continue;
+      ctx.save();
+      ctx.translate(trap.x, trap.y);
+      ctx.fillStyle = trap.state === 'warn' ? '#7f1d1d' : '#334155';
+      ctx.strokeStyle = trap.state === 'warn' ? '#ef4444' : trap.state === 'active' ? '#f87171' : '#1e293b';
+      ctx.lineWidth = trap.state === 'warn' ? 3 : 2;
+      ctx.fillRect(-16, -16, 32, 32);
+      ctx.strokeRect(-16, -16, 32, 32);
+      const holes = [
+        [-8, -8],
+        [8, -8],
+        [-8, 8],
+        [8, 8]
+      ];
+      for (const [hx, hy] of holes) {
+        if (trap.state === 'active') {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(hx, hy - 9);
+          ctx.lineTo(hx - 4, hy + 4);
+          ctx.lineTo(hx + 4, hy + 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = trap.state === 'warn' ? '#fca5a5' : '#0f172a';
+          ctx.beginPath();
+          ctx.arc(hx, hy, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // ステージギミック：癒しの泉
+    for (const f of snapshot.fountains ?? []) {
+      const tx = Math.floor(f.x / ts);
+      const ty = Math.floor(f.y / ts);
+      if (floorData.explored[ty * floorData.width + tx] === 0) continue;
+      const usedByMe = f.usedBy.includes(localPlayerId);
+      ctx.save();
+      ctx.fillStyle = usedByMe ? '#334155' : '#0284c7';
+      ctx.strokeStyle = usedByMe ? '#64748b' : '#7dd3fc';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (!usedByMe) {
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.55)';
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.radius * (0.5 + Math.sin(nowSec * 4) * 0.12), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 3;
+        ctx.strokeText('癒しの泉', f.x, f.y - f.radius - 8);
+        ctx.fillStyle = '#bae6fd';
+        ctx.fillText('癒しの泉', f.x, f.y - f.radius - 8);
+      }
+      ctx.restore();
     }
 
     // 毒沼・炎上床（HazardZone）
@@ -254,7 +356,7 @@ export class GameRenderer {
 
     // オートエイムターゲットリング
     if (localPlayer && localPlayer.targetEnemyId) {
-      const target = snapshot.enemies.find((e) => e.id === localPlayer.targetEnemyId);
+      const target = enemies.find((e) => e.id === localPlayer.targetEnemyId);
       if (target) {
         ctx.save();
         ctx.strokeStyle = '#fde047';
@@ -268,7 +370,7 @@ export class GameRenderer {
     }
 
     // 敵の赤い攻撃予兆（ばくだんいわ自爆円 / オーク突進ライン）
-    for (const e of snapshot.enemies) {
+    for (const e of enemies) {
       if (e.telegraphType === 'explode' && e.telegraphMax) {
         const prog = 1 - Math.max(0, e.telegraphTimer) / e.telegraphMax;
         ctx.save();
@@ -327,7 +429,7 @@ export class GameRenderer {
     }
 
     // 敵描画
-    for (const enemy of snapshot.enemies) {
+    for (const enemy of enemies) {
       const tx = Math.floor(enemy.x / ts);
       const ty = Math.floor(enemy.y / ts);
       if (
@@ -343,7 +445,7 @@ export class GameRenderer {
     }
 
     // プレイヤー & 衛星オーブ描画
-    for (const p of snapshot.players) {
+    for (const p of players) {
       this.drawPlayer(ctx, p, nowSec);
       this.drawPlayerOrbs(ctx, p);
     }
@@ -459,11 +561,11 @@ export class GameRenderer {
     ctx.restore();
 
     // 相方が画面外にいる場合の方位インジケーター
-    if (localPlayer && snapshot.players.length > 1) {
-      const ally = snapshot.players.find((p) => p.id !== localPlayer.id);
+    if (localPlayer && players.length > 1) {
+      const ally = players.find((p) => p.id !== localPlayer.id);
       if (ally) {
-        const sx = ally.x + offsetX;
-        const sy = ally.y + offsetY;
+        const sx = (ally.x - this.camX) * zoom + viewW / 2;
+        const sy = (ally.y - this.camY) * zoom + viewH / 2;
         const margin = 44;
         if (sx < 0 || sx > viewW || sy < 0 || sy > viewH) {
           const ang = Math.atan2(ally.y - localPlayer.y, ally.x - localPlayer.x);
@@ -488,6 +590,23 @@ export class GameRenderer {
           ctx.restore();
         }
       }
+    }
+
+    // 酔わない低HP警告（画面端の静かな赤ビネット）
+    if (localPlayer && !localPlayer.downed && localPlayer.hp / Math.max(1, localPlayer.maxHp) <= 0.3) {
+      const pulse = 0.2 + Math.sin(nowSec * 5) * 0.08;
+      const grad = ctx.createRadialGradient(
+        viewW / 2,
+        viewH / 2,
+        Math.min(viewW, viewH) * 0.28,
+        viewW / 2,
+        viewH / 2,
+        Math.max(viewW, viewH) * 0.72
+      );
+      grad.addColorStop(0, 'rgba(220, 38, 38, 0)');
+      grad.addColorStop(1, `rgba(220, 38, 38, ${pulse.toFixed(2)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, viewW, viewH);
     }
 
     this.drawMinimap(ctx, viewW, floorData, snapshot, localPlayerId);

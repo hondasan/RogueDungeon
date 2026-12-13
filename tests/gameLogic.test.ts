@@ -7,10 +7,12 @@ import {
   calcPlayerStats,
   instantiateEquipment,
   rollAffixes,
+  rollItemRarity,
   rollLootForFloor
 } from '../src/data/equipment';
 import { ENEMY_ARCHETYPES, spawnEnemyForFloor } from '../src/data/enemies';
 import { rollStartGacha } from '../src/data/gacha';
+import { generateDungeon, unpackExploredInto } from '../src/game/dungeonGenerator';
 import { createRng } from '../src/game/rng';
 import { GameSimulation } from '../src/game/simulation';
 
@@ -298,8 +300,99 @@ describe('Ver 2.0 フルオート2武器・ウェーブ・キャンプ・難易�
     expect(sim.phase).toBe('gameover');
   });
 
+  it('レアリティ階層ゲート：B1FではUR・伝説が出ず、B8F以降で解放される', () => {
+    for (let i = 1; i <= 100; i++) {
+      const r1 = rollItemRarity(1, 'gold', 0, createRng(i * 19));
+      expect(['N', 'R', 'SR', 'SSR']).toContain(r1);
+    }
+    const deepRarities = new Set<string>();
+    for (let i = 1; i <= 150; i++) {
+      deepRarities.add(rollItemRarity(10, 'gold', 2, createRng(i * 31)));
+    }
+    expect(deepRarities.has('UR')).toBe(true);
+    expect(deepRarities.has('LEGEND')).toBe(true);
+  });
+
+  it('2人協力プレイ時は敵HPと攻撃力がソロ時より大幅に強化される', () => {
+    const solo = spawnEnemyForFloor(3, 100, 100, createRng(55), 1, false);
+    const coop = spawnEnemyForFloor(3, 100, 100, createRng(55), 2, false);
+    expect(coop.maxHp).toBeGreaterThan(solo.maxHp * 2.0);
+    expect(coop.atk).toBeGreaterThan(solo.atk * 1.25);
+  });
+
   it('rollLootForFloor で階層と運に応じて装備が生成される', () => {
     const loot = rollLootForFloor(6, 'gold', createRng(55), 2);
     expect(loot.sellPrice).toBeGreaterThan(0);
+  });
+});
+
+describe('Ver 3.0 P2P同期欠損ゼロ・ギミック・リロール', () => {
+  it('ホスト60Hz描画・25Hz送信でもゲストの探索マップが1タイルも欠損しない', () => {
+    const sim = new GameSimulation(
+      [
+        { id: 'p1', name: 'P1', colorIndex: 1 },
+        { id: 'p2', name: 'P2', colorIndex: 2 }
+      ],
+      2026
+    );
+    sim.startExploringFromGacha();
+    const guestFloor = generateDungeon(sim.floor, sim.floorData.seed);
+    unpackExploredInto(sim.getExploredBits(), guestFloor.explored);
+
+    // p1を歩き回らせつつ、毎フレーム buildLocalSnapshot() を呼び、4フレームごとに consumeNetworkSnapshot() を呼ぶ
+    sim.setInput('p1', { moveX: 1, moveY: 0, heal: false });
+    for (let frame = 0; frame < 60; frame++) {
+      sim.step(1 / 60);
+      sim.buildLocalSnapshot(); // 60Hz描画
+      if (frame % 4 === 0) {
+        const netSnap = sim.consumeNetworkSnapshot(false);
+        if (netSnap.exploredDiff) {
+          for (const idx of netSnap.exploredDiff) {
+            guestFloor.explored[idx] = 1;
+          }
+        }
+      }
+    }
+    // 最終フレームで残りも受信
+    const lastSnap = sim.consumeNetworkSnapshot(false);
+    if (lastSnap.exploredDiff) {
+      for (const idx of lastSnap.exploredDiff) guestFloor.explored[idx] = 1;
+    }
+
+    expect(guestFloor.explored).toEqual(sim.floorData.explored);
+    expect(sim.enemies.some((e) => e.isElite)).toBe(true); // 階段部屋ガーディアンが存在
+  });
+
+  it('ステージギミック（トゲ床＆癒しの泉）とキャンプショップリロールが動作する', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 3030);
+    sim.startExploringFromGacha();
+    const p = sim.players[0];
+
+    // 癒しの泉テスト
+    sim.floorData.fountains = [{ id: 'f_test', x: p.x, y: p.y, radius: 24, usedBy: [] }];
+    p.hp = 20;
+    sim.step(1 / 60);
+    expect(p.hp).toBeGreaterThan(20);
+    expect(sim.floorData.fountains[0].usedBy).toContain('p1');
+
+    // トゲ床アクティブ時のダメージテスト
+    p.invulnTimer = 0;
+    const hpBeforeTrap = p.hp;
+    sim.floorData.traps = [{ id: 't_test', x: p.x, y: p.y, radius: 24, phaseOffset: 3.6, state: 'idle' }];
+    sim.tick = 0;
+    sim.step(1 / 60);
+    expect(p.hp).toBeLessThan(hpBeforeTrap);
+
+    // ショップリロールテスト
+    p.x = sim.floorData.stairsPoint.x;
+    p.y = sim.floorData.stairsPoint.y;
+    sim.step(1 / 60);
+    expect(sim.phase).toBe('camp');
+    p.gold = 500;
+    const firstOfferIds = p.campShop.map((o) => o.offerId);
+    expect(sim.rerollCampShop('p1')).toBe(true);
+    expect(p.gold).toBeLessThan(500);
+    expect(p.campRerollCount).toBe(1);
+    expect(p.campShop.map((o) => o.offerId)).not.toEqual(firstOfferIds);
   });
 });

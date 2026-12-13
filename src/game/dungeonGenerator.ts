@@ -1,7 +1,40 @@
-import type { BiomeType, ChestRarity, FloorData, MapChest, RoomRect } from './types';
+import type {
+  BiomeType,
+  ChestRarity,
+  FloorData,
+  HealingFountain,
+  MapChest,
+  RoomRect,
+  SpikeTrap
+} from './types';
 import { createRng } from './rng';
 
 export const TILE_SIZE = 48;
+
+/**
+ * explored配列（0/1）をiPad Safari PeerJS互換の軽量 number[] ビットパックに変換
+ */
+export function packExplored(explored: number[]): number[] {
+  const bytes = new Array<number>(Math.ceil(explored.length / 8)).fill(0);
+  for (let i = 0; i < explored.length; i++) {
+    if (explored[i] === 1) {
+      bytes[i >> 3] |= 1 << (i & 7);
+    }
+  }
+  return bytes;
+}
+
+/**
+ * ビットパック配列を explored 配列へ OR マージ（欠損ゼロ）
+ */
+export function unpackExploredInto(packed: number[], target: number[]): void {
+  for (let i = 0; i < target.length; i++) {
+    const byte = packed[i >> 3] ?? 0;
+    if ((byte & (1 << (i & 7))) !== 0) {
+      target[i] = 1;
+    }
+  }
+}
 
 export function getBiomeForFloor(floor: number): BiomeType {
   const idx = Math.floor((floor - 1) / 3) % 4;
@@ -256,10 +289,10 @@ export function generateDungeon(floor: number, seed: number): FloorData {
     y: (stairsRoom.cy + 0.5) * TILE_SIZE
   };
 
-  // マップ宝箱配置（スタート以外の部屋から3〜6個）
+  // Ver 3.0: マップ宝箱配置を適正数（2〜3個）に絞り込み、1個1個の価値を高める
   const chests: MapChest[] = [];
   const candidateRooms = rooms.filter((r) => r.id !== startRoom.id);
-  const chestCount = Math.min(candidateRooms.length, rng.int(3, 6));
+  const chestCount = Math.min(candidateRooms.length, rng.int(2, 3));
   const usedRoomIds = new Set<number>();
 
   for (let i = 0; i < chestCount; i++) {
@@ -271,8 +304,8 @@ export function generateDungeon(floor: number, seed: number): FloorData {
     const tx = rng.int(room.x + 1, room.x + room.w - 2);
     const ty = rng.int(room.y + 1, room.y + room.h - 2);
     const rRoll = rng.next();
-    const goldChance = Math.min(0.28, 0.08 + (floor - 1) * 0.025);
-    const silverChance = Math.min(0.42, 0.25 + (floor - 1) * 0.02);
+    const goldChance = Math.min(0.24, 0.06 + (floor - 1) * 0.02);
+    const silverChance = Math.min(0.38, 0.22 + (floor - 1) * 0.02);
     let rarity: ChestRarity = 'wood';
     if (rRoll < goldChance) rarity = 'gold';
     else if (rRoll < goldChance + silverChance) rarity = 'silver';
@@ -283,6 +316,41 @@ export function generateDungeon(floor: number, seed: number): FloorData {
       y: (ty + 0.5) * TILE_SIZE,
       rarity,
       collectedBy: []
+    });
+  }
+
+  // ステージギミック1：トゲ床トラップ（スタート部屋・階段直上を避けて各部屋へ4〜7個）
+  const traps: SpikeTrap[] = [];
+  const trapTarget = Math.min(7, 4 + Math.floor(floor / 3));
+  for (let i = 0; i < trapTarget && candidateRooms.length > 0; i++) {
+    const room = rng.pick(candidateRooms);
+    const tx = rng.int(room.x + 1, room.x + room.w - 2);
+    const ty = rng.int(room.y + 1, room.y + room.h - 2);
+    const wx = (tx + 0.5) * TILE_SIZE;
+    const wy = (ty + 0.5) * TILE_SIZE;
+    if (Math.hypot(wx - stairsPoint.x, wy - stairsPoint.y) < 96) continue;
+    if (traps.some((t) => Math.hypot(t.x - wx, t.y - wy) < 64)) continue;
+    traps.push({
+      id: `trap_${floor}_${i}`,
+      x: wx,
+      y: wy,
+      radius: 20,
+      phaseOffset: Number(rng.float(0, 4.5).toFixed(2)),
+      state: 'idle'
+    });
+  }
+
+  // ステージギミック2：癒しの泉（65%確率で中間部屋に1個）
+  const fountains: HealingFountain[] = [];
+  const midRooms = candidateRooms.filter((r) => r.id !== stairsRoom.id);
+  if (midRooms.length > 0 && rng.chance(0.65)) {
+    const room = rng.pick(midRooms);
+    fountains.push({
+      id: `fountain_${floor}`,
+      x: (room.cx + 0.5) * TILE_SIZE,
+      y: (room.cy + 0.5) * TILE_SIZE,
+      radius: 24,
+      usedBy: []
     });
   }
 
@@ -298,6 +366,8 @@ export function generateDungeon(floor: number, seed: number): FloorData {
     rooms,
     spawnPoint,
     stairsPoint,
-    chests
+    chests,
+    traps,
+    fountains
   };
 }
