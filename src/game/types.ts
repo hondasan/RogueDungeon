@@ -166,6 +166,7 @@ export interface PlayerState {
   orbBurstTimer: number;
   invulnTimer: number;
   defBuffTimer: number;
+  slowTimer: number;
   rosaryUsedFloor: boolean;
   downed: boolean;
   reviveProgress: number;
@@ -202,7 +203,19 @@ export type EnemyKind =
   | 'slime_knight'
   | 'mimic'
   | 'gargoyle'
-  | 'reaper';
+  | 'reaper'
+  | 'king_slime'
+  | 'shaman'
+  | 'hellhound'
+  | 'chimera'
+  | 'living_armor'
+  | 'medusa'
+  | 'blizzard_man'
+  | 'devil_armor'
+  | 'killer_machine'
+  | 'dark_knight'
+  | 'archdemon'
+  | 'red_dragon';
 
 export type EnemyAiType =
   | 'chase'
@@ -214,7 +227,17 @@ export type EnemyAiType =
   | 'charger'
   | 'mage3'
   | 'ghost'
-  | 'summoner';
+  | 'summoner'
+  | 'split'
+  | 'healer'
+  | 'breath5'
+  | 'medusa'
+  | 'blizzard'
+  | 'armored'
+  | 'killer_machine'
+  | 'dark_knight'
+  | 'archdemon'
+  | 'red_dragon';
 
 export interface EnemyState {
   id: string;
@@ -270,6 +293,8 @@ export interface ProjectileState {
   critDmgMul?: number;
   lifesteal?: number;
   aoeRadius?: number;
+  appliesSlow?: boolean;
+  spawnFire?: boolean;
   life: number;
   maxLife: number;
   pierce: boolean;
@@ -280,7 +305,7 @@ export interface ProjectileState {
 
 export interface HazardZone {
   id: string;
-  kind: 'poison' | 'fire';
+  kind: 'poison' | 'fire' | 'ice';
   fromEnemy: boolean;
   ownerId: string;
   x: number;
@@ -290,6 +315,17 @@ export interface HazardZone {
   tickTimer: number;
   life: number;
   maxLife: number;
+}
+
+export interface GroundTelegraph {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  timer: number;
+  maxTimer: number;
+  color: string;
 }
 
 export interface LightningBolt {
@@ -424,6 +460,7 @@ export interface SimulationSnapshot {
   chests: MapChest[];
   traps: SpikeTrap[];
   fountains: HealingFountain[];
+  groundTelegraphs: GroundTelegraph[];
   drops: FloorDrop[];
   effects: VisualEffect[];
   floatingTexts: FloatingText[];

@@ -316,6 +316,131 @@ const SPRITES = {
     <circle cx="72" cy="46" r="4" fill="#38bdf8"/>
     <line x1="104" y1="22" x2="90" y2="108" stroke="#78350f" stroke-width="6" stroke-linecap="round"/>
     <path d="M104 22 Q54 10 38 42 Q76 34 102 36 Z" fill="#e2e8f0" stroke="#0f172a" stroke-width="4" stroke-linejoin="round"/>
+  `),
+
+  'enemy_king_slime.png': wrapSpriteSvg(`
+    <path d="M64 34 Q78 48 96 58 Q114 70 112 92 Q110 114 64 114 Q18 114 16 92 Q14 70 32 58 Q50 48 64 34 Z" fill="#2563eb" stroke="#1e1b4b" stroke-width="5"/>
+    <polygon points="44,36 48,14 58,26 64,10 70,26 80,14 84,36" fill="#facc15" stroke="#3b2417" stroke-width="4" stroke-linejoin="round"/>
+    <circle cx="48" cy="78" r="8" fill="#ffffff" stroke="#1e1b4b" stroke-width="3"/>
+    <circle cx="80" cy="78" r="8" fill="#ffffff" stroke="#1e1b4b" stroke-width="3"/>
+    <circle cx="49" cy="79" r="3.5" fill="#0f172a"/>
+    <circle cx="79" cy="79" r="3.5" fill="#0f172a"/>
+    <path d="M48 94 Q64 104 80 94" fill="none" stroke="#1e1b4b" stroke-width="4" stroke-linecap="round"/>
+  `),
+
+  'enemy_shaman.png': wrapSpriteSvg(`
+    <path d="M36 62 L92 62 L102 110 L26 110 Z" fill="#15803d" stroke="#3b2417" stroke-width="5" stroke-linejoin="round"/>
+    <ellipse cx="64" cy="46" rx="24" ry="26" fill="#fef3c7" stroke="#3b2417" stroke-width="5"/>
+    <path d="M42 40 L86 40 L64 62 Z" fill="#ef4444" stroke="#3b2417" stroke-width="3"/>
+    <circle cx="54" cy="46" r="4.5" fill="#1c1917"/>
+    <circle cx="74" cy="46" r="4.5" fill="#1c1917"/>
+    <line x1="104" y1="30" x2="104" y2="108" stroke="#78350f" stroke-width="6" stroke-linecap="round"/>
+    <circle cx="104" cy="26" r="10" fill="#4ade80" stroke="#3b2417" stroke-width="3.5"/>
+  `),
+
+  'enemy_hellhound.png': wrapSpriteSvg(`
+    <ellipse cx="64" cy="76" rx="30" ry="26" fill="#991b1b" stroke="#3b2417" stroke-width="5"/>
+    <path d="M36 46 Q64 18 92 46 Q98 68 64 72 Q30 68 36 46 Z" fill="#f97316" stroke="#3b2417" stroke-width="4.5"/>
+    <polygon points="40,42 32,16 54,30" fill="#dc2626" stroke="#3b2417" stroke-width="4"/>
+    <polygon points="88,42 96,16 74,30" fill="#dc2626" stroke="#3b2417" stroke-width="4"/>
+    <circle cx="64" cy="52" r="21" fill="#dc2626" stroke="#3b2417" stroke-width="4.5"/>
+    <circle cx="55" cy="50" r="4" fill="#fde047"/>
+    <circle cx="73" cy="50" r="4" fill="#fde047"/>
+    <polygon points="56,64 60,72 64,64 68,72 72,64" fill="#ffffff" stroke="#3b2417" stroke-width="2"/>
+  `),
+
+  'enemy_chimera.png': wrapSpriteSvg(`
+    <path d="M40 58 L10 30 L18 72 L40 76 Z" fill="#f59e0b" stroke="#3b2417" stroke-width="4.5" stroke-linejoin="round"/>
+    <path d="M88 58 L118 30 L110 72 L88 76 Z" fill="#f59e0b" stroke="#3b2417" stroke-width="4.5" stroke-linejoin="round"/>
+    <ellipse cx="64" cy="72" rx="24" ry="28" fill="#ea580c" stroke="#3b2417" stroke-width="5"/>
+    <circle cx="64" cy="44" r="22" fill="#fb923c" stroke="#3b2417" stroke-width="5"/>
+    <polygon points="64,18 54,30 74,30" fill="#fde047" stroke="#3b2417" stroke-width="3.5"/>
+    <circle cx="55" cy="44" r="4.5" fill="#fef08a" stroke="#3b2417" stroke-width="2.5"/>
+    <circle cx="73" cy="44" r="4.5" fill="#fef08a" stroke="#3b2417" stroke-width="2.5"/>
+    <path d="M54 56 Q64 62 74 56" fill="none" stroke="#3b2417" stroke-width="3.5" stroke-linecap="round"/>
+  `),
+
+  'enemy_living_armor.png': wrapSpriteSvg(`
+    <rect x="34" y="48" width="60" height="58" rx="14" fill="#3b82f6" stroke="#1e293b" stroke-width="5"/>
+    <rect x="44" y="18" width="40" height="36" rx="12" fill="#60a5fa" stroke="#1e293b" stroke-width="5"/>
+    <rect x="50" y="34" width="28" height="8" rx="3" fill="#0f172a"/>
+    <circle cx="56" cy="38" r="2.5" fill="#fde047"/>
+    <circle cx="72" cy="38" r="2.5" fill="#fde047"/>
+    <line x1="104" y1="22" x2="98" y2="96" stroke="#e2e8f0" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="28" cy="78" r="14" fill="#1d4ed8" stroke="#1e293b" stroke-width="4"/>
+  `),
+
+  'enemy_medusa.png': wrapSpriteSvg(`
+    <path d="M36 62 L92 62 L98 110 L30 110 Z" fill="#166534" stroke="#3b2417" stroke-width="5"/>
+    <path d="M32 34 Q24 14 44 22 M96 34 Q104 14 84 22 M48 24 Q44 8 60 16 M80 24 Q84 8 68 16" fill="none" stroke="#22c55e" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="64" cy="46" r="24" fill="#bbf7d0" stroke="#3b2417" stroke-width="5"/>
+    <circle cx="54" cy="46" r="5" fill="#eab308" stroke="#3b2417" stroke-width="2.5"/>
+    <circle cx="74" cy="46" r="5" fill="#eab308" stroke="#3b2417" stroke-width="2.5"/>
+    <path d="M56 58 Q64 62 72 58" fill="none" stroke="#3b2417" stroke-width="3" stroke-linecap="round"/>
+  `),
+
+  'enemy_blizzard_man.png': wrapSpriteSvg(`
+    <path d="M36 60 Q64 46 92 60 L102 108 L26 108 Z" fill="#0284c7" stroke="#0f172a" stroke-width="5" stroke-linejoin="round"/>
+    <polygon points="64,12 86,44 64,66 42,44" fill="#7dd3fc" stroke="#0f172a" stroke-width="5" stroke-linejoin="round"/>
+    <circle cx="56" cy="44" r="4" fill="#0f172a"/>
+    <circle cx="72" cy="44" r="4" fill="#0f172a"/>
+    <circle cx="26" cy="44" r="6" fill="#bae6fd"/>
+    <circle cx="102" cy="44" r="6" fill="#bae6fd"/>
+  `),
+
+  'enemy_devil_armor.png': wrapSpriteSvg(`
+    <rect x="32" y="48" width="64" height="60" rx="14" fill="#581c87" stroke="#09070d" stroke-width="5.5"/>
+    <rect x="42" y="18" width="44" height="36" rx="12" fill="#7e22ce" stroke="#09070d" stroke-width="5"/>
+    <polygon points="44,24 30,8 54,18" fill="#fde047" stroke="#09070d" stroke-width="3.5"/>
+    <polygon points="84,24 98,8 74,18" fill="#fde047" stroke="#09070d" stroke-width="3.5"/>
+    <rect x="48" y="34" width="32" height="8" rx="3" fill="#09070d"/>
+    <circle cx="56" cy="38" r="3" fill="#ef4444"/>
+    <circle cx="72" cy="38" r="3" fill="#ef4444"/>
+  `),
+
+  'enemy_killer_machine.png': wrapSpriteSvg(`
+    <rect x="34" y="46" width="60" height="58" rx="12" fill="#0284c7" stroke="#0f172a" stroke-width="5"/>
+    <circle cx="64" cy="36" r="20" fill="#38bdf8" stroke="#0f172a" stroke-width="5"/>
+    <rect x="48" y="30" width="32" height="10" rx="4" fill="#0f172a"/>
+    <circle cx="64" cy="35" r="4.5" fill="#ef4444"/>
+    <line x1="20" y1="38" x2="34" y2="82" stroke="#e2e8f0" stroke-width="8" stroke-linecap="round"/>
+    <line x1="108" y1="38" x2="94" y2="82" stroke="#e2e8f0" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="64" cy="74" r="10" fill="#fde047" stroke="#0f172a" stroke-width="3.5"/>
+  `),
+
+  'enemy_dark_knight.png': wrapSpriteSvg(`
+    <path d="M26 60 L102 60 L110 112 L18 112 Z" fill="#991b1b" stroke="#09070d" stroke-width="5"/>
+    <rect x="38" y="52" width="52" height="54" rx="12" fill="#1e293b" stroke="#09070d" stroke-width="5"/>
+    <circle cx="64" cy="38" r="22" fill="#334155" stroke="#09070d" stroke-width="5"/>
+    <rect x="48" y="34" width="32" height="8" rx="3" fill="#09070d"/>
+    <circle cx="56" cy="38" r="2.8" fill="#f87171"/>
+    <circle cx="72" cy="38" r="2.8" fill="#f87171"/>
+    <line x1="104" y1="18" x2="94" y2="92" stroke="#cbd5e1" stroke-width="8" stroke-linecap="round"/>
+  `),
+
+  'enemy_archdemon.png': wrapSpriteSvg(`
+    <path d="M36 52 L10 24 L18 76 L40 80 Z" fill="#7f1d1d" stroke="#09070d" stroke-width="4.5" stroke-linejoin="round"/>
+    <path d="M92 52 L118 24 L110 76 L88 80 Z" fill="#7f1d1d" stroke="#09070d" stroke-width="4.5" stroke-linejoin="round"/>
+    <ellipse cx="64" cy="76" rx="28" ry="30" fill="#b91c1c" stroke="#09070d" stroke-width="5"/>
+    <circle cx="64" cy="44" r="22" fill="#dc2626" stroke="#09070d" stroke-width="5"/>
+    <path d="M46 28 Q30 6 52 20" fill="none" stroke="#fde047" stroke-width="7" stroke-linecap="round"/>
+    <path d="M82 28 Q98 6 76 20" fill="none" stroke="#fde047" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="55" cy="44" r="4.5" fill="#fde047"/>
+    <circle cx="73" cy="44" r="4.5" fill="#fde047"/>
+  `),
+
+  'enemy_red_dragon.png': wrapSpriteSvg(`
+    <path d="M38 56 L6 18 L14 78 L40 82 Z" fill="#b91c1c" stroke="#3b2417" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M90 56 L122 18 L114 78 L88 82 Z" fill="#b91c1c" stroke="#3b2417" stroke-width="5" stroke-linejoin="round"/>
+    <ellipse cx="64" cy="80" rx="28" ry="30" fill="#991b1b" stroke="#3b2417" stroke-width="5"/>
+    <ellipse cx="64" cy="84" rx="16" ry="20" fill="#fde047"/>
+    <circle cx="64" cy="42" r="25" fill="#dc2626" stroke="#3b2417" stroke-width="5"/>
+    <polygon points="44,24 28,6 54,18" fill="#fbbf24" stroke="#3b2417" stroke-width="4"/>
+    <polygon points="84,24 100,6 74,18" fill="#fbbf24" stroke="#3b2417" stroke-width="4"/>
+    <circle cx="54" cy="40" r="5" fill="#fef08a"/>
+    <circle cx="74" cy="40" r="5" fill="#fef08a"/>
+    <circle cx="54" cy="40" r="2" fill="#1c1917"/>
+    <circle cx="74" cy="40" r="2" fill="#1c1917"/>
   `)
 };
 
@@ -542,39 +667,53 @@ const BACKGROUNDS = {
 };
 
 async function main() {
+  const missingOnly = process.argv.includes('--missing-only');
   fs.mkdirSync(OUT_DIR, { recursive: true });
   let count = 0;
 
+  const shouldWrite = (outPath) => !missingOnly || !fs.existsSync(outPath);
+
   for (const [name, svg] of Object.entries(SPRITES)) {
-    await sharp(Buffer.from(svg)).resize(128, 128).png().toFile(path.join(OUT_DIR, name));
+    const out = path.join(OUT_DIR, name);
+    if (!shouldWrite(out)) continue;
+    await sharp(Buffer.from(svg)).resize(128, 128).png().toFile(out);
     count++;
   }
   for (const [name, svg] of Object.entries(ICONS)) {
-    await sharp(Buffer.from(svg)).resize(96, 96).png().toFile(path.join(OUT_DIR, name));
+    const out = path.join(OUT_DIR, name);
+    if (!shouldWrite(out)) continue;
+    await sharp(Buffer.from(svg)).resize(96, 96).png().toFile(out);
     count++;
   }
   for (const [name, svg] of Object.entries(TILES)) {
-    await sharp(Buffer.from(svg)).resize(128, 128).png().toFile(path.join(OUT_DIR, name));
+    const out = path.join(OUT_DIR, name);
+    if (!shouldWrite(out)) continue;
+    await sharp(Buffer.from(svg)).resize(128, 128).png().toFile(out);
     count++;
   }
   for (const [name, svg] of Object.entries(BACKGROUNDS)) {
-    await sharp(Buffer.from(svg)).resize(1280, 720).png().toFile(path.join(OUT_DIR, name));
+    const out = path.join(OUT_DIR, name);
+    if (!shouldWrite(out)) continue;
+    await sharp(Buffer.from(svg)).resize(1280, 720).png().toFile(out);
     count++;
   }
 
-  const faviconSvg = wrapSpriteSvg(`
-    <rect x="8" y="8" width="112" height="112" rx="26" fill="#2b213a" stroke="#eab308" stroke-width="6"/>
-    <rect x="24" y="42" width="80" height="58" rx="11" fill="#eab308" stroke="#3b2417" stroke-width="5"/>
-    <rect x="28" y="44" width="72" height="16" rx="5" fill="#fef08a"/>
-    <path d="M24 62 L104 62" stroke="#3b2417" stroke-width="4.5"/>
-    <rect x="54" y="54" width="20" height="22" rx="5" fill="#fde047" stroke="#3b2417" stroke-width="3.5"/>
-    <polygon points="64,58 70,65 64,72 58,65" fill="#ef4444"/>
-    <path d="M88 18 L92 10 L96 18 L104 22 L96 26 L92 34 L88 26 L80 22 Z" fill="#fef08a"/>
-  `);
-  await sharp(Buffer.from(faviconSvg)).resize(180, 180).png().toFile(path.resolve('public/favicon.png'));
-  count++;
+  const favOut = path.resolve('public/favicon.png');
+  if (shouldWrite(favOut)) {
+    const faviconSvg = wrapSpriteSvg(`
+      <rect x="8" y="8" width="112" height="112" rx="26" fill="#2b213a" stroke="#eab308" stroke-width="6"/>
+      <rect x="24" y="42" width="80" height="58" rx="11" fill="#eab308" stroke="#3b2417" stroke-width="5"/>
+      <rect x="28" y="44" width="72" height="16" rx="5" fill="#fef08a"/>
+      <path d="M24 62 L104 62" stroke="#3b2417" stroke-width="4.5"/>
+      <rect x="54" y="54" width="20" height="22" rx="5" fill="#fde047" stroke="#3b2417" stroke-width="3.5"/>
+      <polygon points="64,58 70,65 64,72 58,65" fill="#ef4444"/>
+      <path d="M88 18 L92 10 L96 18 L104 22 L96 26 L92 34 L88 26 L80 22 Z" fill="#fef08a"/>
+    `);
+    await sharp(Buffer.from(faviconSvg)).resize(180, 180).png().toFile(favOut);
+    count++;
+  }
 
-  console.log(`Generated ${count} placeholder fantasy assets in ${OUT_DIR}`);
+  console.log(`Generated ${count} placeholder fantasy assets in ${OUT_DIR} (missingOnly=${missingOnly})`);
 }
 
 main().catch((err) => {

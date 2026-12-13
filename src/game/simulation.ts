@@ -6,7 +6,7 @@ import {
   requiredExpForLevel,
   rollLootForFloor
 } from '../data/equipment';
-import { spawnEnemyForFloor } from '../data/enemies';
+import { spawnEnemyByKind, spawnEnemyForFloor } from '../data/enemies';
 import { rollStartGacha } from '../data/gacha';
 import { getShopRerollCost, rollCampShopOffers } from '../data/passives';
 import { TILE_SIZE, generateDungeon, packExplored } from './dungeonGenerator';
@@ -20,6 +20,7 @@ import type {
   FloorData,
   FloorDrop,
   GamePhase,
+  GroundTelegraph,
   HazardZone,
   LightningBolt,
   PlayerEquipment,
@@ -49,6 +50,7 @@ export class GameSimulation {
   public projectiles: ProjectileState[] = [];
   public hazards: HazardZone[] = [];
   public lightnings: LightningBolt[] = [];
+  public groundTelegraphs: GroundTelegraph[] = [];
   public drops: FloorDrop[] = [];
   public effects: VisualEffect[] = [];
   public floatingTexts: FloatingText[] = [];
@@ -125,6 +127,7 @@ export class GameSimulation {
         orbBurstTimer: 0,
         invulnTimer: 0,
         defBuffTimer: 0,
+        slowTimer: 0,
         rosaryUsedFloor: false,
         downed: false,
         reviveProgress: 0,
@@ -192,6 +195,7 @@ export class GameSimulation {
     this.projectiles = [];
     this.hazards = [];
     this.lightnings = [];
+    this.groundTelegraphs = [];
     this.drops = [];
     this.effects = [];
     this.floatingTexts = [];
@@ -214,6 +218,7 @@ export class GameSimulation {
       p.vy = 0;
       p.downed = false;
       p.reviveProgress = 0;
+      p.slowTimer = 0;
       p.rosaryUsedFloor = false;
       p.invulnTimer = 1.0;
       p.mainAttackTimer = 0.2;
@@ -496,6 +501,7 @@ export class GameSimulation {
     this.updatePlayers(dt);
     this.updateEnemies(dt);
     this.resolveEntityCollisions();
+    this.updateGroundTelegraphs(dt);
     this.updateGimmicks(dt);
     this.updateProjectiles(dt);
     this.updateHazards(dt);
@@ -574,6 +580,7 @@ export class GameSimulation {
 
       if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       if (p.defBuffTimer > 0) p.defBuffTimer = Math.max(0, p.defBuffTimer - dt);
+      if (p.slowTimer > 0) p.slowTimer = Math.max(0, p.slowTimer - dt);
       if (p.mainAttackTimer > 0) p.mainAttackTimer = Math.max(0, p.mainAttackTimer - dt);
       if (p.mainSkillTimer > 0) p.mainSkillTimer = Math.max(0, p.mainSkillTimer - dt);
       if (p.subAttackTimer > 0) p.subAttackTimer = Math.max(0, p.subAttackTimer - dt);
@@ -611,8 +618,9 @@ export class GameSimulation {
         my /= len;
       }
 
-      p.vx = mx * stats.moveSpeed;
-      p.vy = my * stats.moveSpeed;
+      const moveSpd = p.slowTimer > 0 ? stats.moveSpeed * 0.58 : stats.moveSpeed;
+      p.vx = mx * moveSpd;
+      p.vy = my * moveSpd;
       if (len > 0.1) p.walkPhase += dt * 12;
 
       this.moveCircleWithWallSlide(p, p.vx * dt, p.vy * dt);
@@ -1176,7 +1184,10 @@ export class GameSimulation {
     } else {
       const base = Math.max(1, atkPower - enemy.def * 0.5);
       const variance = this.rng.float(0.9, 1.1);
-      dmg = Math.max(1, Math.round(base * variance * (isCrit ? critDmgMul : 1)));
+      const rawDmg = base * variance * (isCrit ? critDmgMul : 1);
+      // デビルアーマーは被ダメージ30%軽減
+      const armoredMul = enemy.aiType === 'armored' ? 0.7 : 1;
+      dmg = Math.max(1, Math.round(rawDmg * armoredMul));
     }
 
     enemy.hp -= dmg;
@@ -1213,6 +1224,26 @@ export class GameSimulation {
   private onEnemyDefeated(attacker: PlayerState, enemy: EnemyState): void {
     this.enemies = this.enemies.filter((e) => e.id !== enemy.id);
     attacker.kills++;
+
+    // キングスライム撃破時：スライム3体へ分裂！
+    if (enemy.aiType === 'split') {
+      for (let i = 0; i < 3; i++) {
+        const ang = (Math.PI * 2 * i) / 3;
+        const mini = spawnEnemyByKind(
+          'slime',
+          this.floor,
+          enemy.x + Math.cos(ang) * 24,
+          enemy.y + Math.sin(ang) * 24,
+          this.rng,
+          this.players.length,
+          false
+        );
+        mini.hp = Math.max(12, Math.round(mini.maxHp * 0.65));
+        mini.maxHp = mini.hp;
+        this.enemies.push(mini);
+      }
+      this.pushFloatingText(enemy.x, enemy.y - 26, '3体に分裂！', '#60a5fa', 15);
+    }
 
     const attackerStats = calcPlayerStats(attacker.level, attacker.equipment, attacker.passives);
     const expEarned = Math.round(enemy.expValue * (1 + attackerStats.expBonus));
@@ -1437,29 +1468,88 @@ export class GameSimulation {
             maxLife: 4.0
           });
         }
-      } else if (e.aiType === 'ranged' || e.aiType === 'mage3' || e.aiType === 'ghost') {
-        const isGhost = e.aiType === 'ghost';
-        if (bestDist > 185) {
-          this.moveCircleWithWallSlide(
-            e,
-            Math.cos(angle) * e.speed * speedMul * dt,
-            Math.sin(angle) * e.speed * speedMul * dt,
-            isGhost
-          );
-        } else if (bestDist < 105) {
-          this.moveCircleWithWallSlide(
-            e,
-            -Math.cos(angle) * e.speed * 0.7 * speedMul * dt,
-            -Math.sin(angle) * e.speed * 0.7 * speedMul * dt,
-            isGhost
-          );
+      } else if (e.aiType === 'healer') {
+        // きめんどうし：周囲の傷ついた味方敵を回復
+        if (bestDist > 200) {
+          this.moveCircleWithWallSlide(e, Math.cos(angle) * e.speed * speedMul * dt, Math.sin(angle) * e.speed * speedMul * dt, false);
+        } else if (bestDist < 120) {
+          this.moveCircleWithWallSlide(e, -Math.cos(angle) * e.speed * 0.7 * speedMul * dt, -Math.sin(angle) * e.speed * 0.7 * speedMul * dt, false);
         }
         e.actionTimer -= dt;
-        if (e.actionTimer <= 0 && bestDist < 360) {
-          const baseCd = e.aiType === 'mage3' ? 2.2 : 1.9;
-          e.actionTimer = this.isCoop ? baseCd * 0.8 : baseCd;
-          const boltSpeed = this.isCoop ? 275 : 235;
-          const shots = e.aiType === 'mage3' ? [-0.26, 0, 0.26] : [0];
+        if (e.actionTimer <= 0) {
+          e.actionTimer = 3.2;
+          const allies = this.enemies.filter(
+            (ally) => ally.hp < ally.maxHp && Math.hypot(ally.x - e.x, ally.y - e.y) <= 185
+          );
+          if (allies.length > 0) {
+            this.effects.push({ id: this.nextId('fx'), kind: 'heal_area', x: e.x, y: e.y, radius: 185, angle: 0, color: '#4ade80', life: 0.45, maxLife: 0.45 });
+            for (const ally of allies) {
+              const heal = Math.max(8, Math.round(ally.maxHp * 0.22));
+              ally.hp = Math.min(ally.maxHp, ally.hp + heal);
+            }
+            this.pushFloatingText(e.x, e.y - 26, '敵回復！', '#86efac', 14);
+          }
+        }
+      } else if (e.aiType === 'blizzard') {
+        this.moveCircleWithWallSlide(e, Math.cos(angle) * e.speed * speedMul * dt, Math.sin(angle) * e.speed * speedMul * dt, false);
+        e.actionTimer -= dt;
+        if (e.actionTimer <= 0 && bestDist < 260) {
+          e.actionTimer = 3.4;
+          this.hazards.push({
+            id: this.nextId('hz'),
+            kind: 'ice',
+            fromEnemy: true,
+            ownerId: e.id,
+            x: e.x,
+            y: e.y,
+            radius: 78,
+            damagePerTick: Math.max(4, Math.round(e.atk * 0.35)),
+            tickTimer: 0.35,
+            life: 4.5,
+            maxLife: 4.5
+          });
+        }
+      } else if (
+        e.aiType === 'ranged' ||
+        e.aiType === 'mage3' ||
+        e.aiType === 'ghost' ||
+        e.aiType === 'breath5' ||
+        e.aiType === 'medusa' ||
+        e.aiType === 'dark_knight' ||
+        e.aiType === 'red_dragon'
+      ) {
+        const isGhost = e.aiType === 'ghost';
+        const keepMin = e.aiType === 'dark_knight' ? 75 : 105;
+        const keepMax = e.aiType === 'dark_knight' ? 140 : 190;
+        if (bestDist > keepMax) {
+          this.moveCircleWithWallSlide(e, Math.cos(angle) * e.speed * speedMul * dt, Math.sin(angle) * e.speed * speedMul * dt, isGhost);
+        } else if (bestDist < keepMin) {
+          this.moveCircleWithWallSlide(e, -Math.cos(angle) * e.speed * 0.7 * speedMul * dt, -Math.sin(angle) * e.speed * 0.7 * speedMul * dt, isGhost);
+        }
+        e.actionTimer -= dt;
+        if (e.actionTimer <= 0 && bestDist < 380) {
+          const baseCd =
+            e.aiType === 'red_dragon'
+              ? 2.1
+              : e.aiType === 'breath5'
+                ? 2.0
+                : e.aiType === 'dark_knight'
+                  ? 1.55
+                  : e.aiType === 'mage3'
+                    ? 1.85
+                    : 1.6;
+          e.actionTimer = this.isCoop ? baseCd * 0.78 : baseCd;
+          const boltSpeed =
+            (e.aiType === 'dark_knight' ? 310 : e.aiType === 'red_dragon' ? 275 : 245) *
+            (this.isCoop ? 1.15 : 1);
+          const shots =
+            e.aiType === 'red_dragon'
+              ? [-0.48, -0.32, -0.16, 0, 0.16, 0.32, 0.48]
+              : e.aiType === 'breath5'
+                ? [-0.36, -0.18, 0, 0.18, 0.36]
+                : e.aiType === 'mage3' || e.aiType === 'dark_knight'
+                  ? [-0.26, 0, 0.26]
+                  : [0];
           for (const off of shots) {
             this.projectiles.push({
               id: this.nextId('eproj'),
@@ -1470,30 +1560,77 @@ export class GameSimulation {
               y: e.y,
               vx: Math.cos(angle + off) * boltSpeed,
               vy: Math.sin(angle + off) * boltSpeed,
-              radius: 7,
+              radius: e.aiType === 'red_dragon' ? 9 : 7,
               damage: e.atk,
               isCrit: false,
-              life: 1.8,
-              maxLife: 1.8,
+              appliesSlow: e.aiType === 'medusa',
+              spawnFire: e.aiType === 'red_dragon' && Math.abs(off) < 0.01,
+              life: 1.9,
+              maxLife: 1.9,
               pierce: false,
               hitIds: [],
-              color: e.kind === 'dragon' || e.kind === 'gargoyle' ? '#f97316' : '#c084fc'
+              color:
+                e.aiType === 'medusa'
+                  ? '#4ade80'
+                  : e.aiType === 'dark_knight'
+                    ? '#f43f5e'
+                    : e.kind === 'dragon' || e.kind === 'gargoyle' || e.kind === 'chimera' || e.kind === 'red_dragon'
+                      ? '#f97316'
+                      : '#c084fc'
             });
+          }
+        }
+      } else if (e.aiType === 'killer_machine') {
+        // キラーマシン：赤い直線予兆のあと高速突進＋2連レーザー弾
+        if (e.telegraphType === 'charge') {
+          e.telegraphTimer -= dt;
+          if (e.telegraphTimer <= 0) {
+            e.telegraphType = undefined;
+            e.actionTimer = 0.4;
+            const aim = e.telegraphAngle ?? angle;
+            for (const off of [-0.08, 0.08]) {
+              this.projectiles.push({
+                id: this.nextId('eproj'),
+                ownerId: 'enemy',
+                fromEnemy: true,
+                kind: 'enemy_bolt',
+                x: e.x,
+                y: e.y,
+                vx: Math.cos(aim + off) * 355,
+                vy: Math.sin(aim + off) * 355,
+                radius: 7,
+                damage: e.atk,
+                isCrit: false,
+                life: 1.5,
+                maxLife: 1.5,
+                pierce: false,
+                hitIds: [],
+                color: '#38bdf8'
+              });
+            }
+          }
+          continue;
+        }
+        e.actionTimer -= dt;
+        if (e.telegraphAngle !== undefined && e.actionTimer > 0) {
+          this.moveCircleWithWallSlide(e, Math.cos(e.telegraphAngle) * e.speed * 2.8 * speedMul * dt, Math.sin(e.telegraphAngle) * e.speed * 2.8 * speedMul * dt, false);
+          if (e.actionTimer <= dt) e.telegraphAngle = undefined;
+        } else {
+          this.moveCircleWithWallSlide(e, Math.cos(angle) * e.speed * speedMul * dt, Math.sin(angle) * e.speed * speedMul * dt, false);
+          if (e.actionTimer <= -1.9 && bestDist < 310) {
+            e.telegraphType = 'charge';
+            e.telegraphTimer = 0.65;
+            e.telegraphMax = 0.65;
+            e.telegraphAngle = angle;
           }
         }
       } else if (e.aiType === 'summoner') {
         if (bestDist > 170) {
-          this.moveCircleWithWallSlide(
-            e,
-            Math.cos(angle) * e.speed * speedMul * dt,
-            Math.sin(angle) * e.speed * speedMul * dt,
-            false
-          );
+          this.moveCircleWithWallSlide(e, Math.cos(angle) * e.speed * speedMul * dt, Math.sin(angle) * e.speed * speedMul * dt, false);
         }
         e.actionTimer -= dt;
         if (e.actionTimer <= 0 && bestDist < 380) {
           e.actionTimer = this.isCoop ? 3.8 : 4.6;
-          // 雑魚召喚＋4方向弾
           if (this.enemies.length < (this.isCoop ? 75 : 55)) {
             for (let k = 0; k < 2; k++) {
               const s = spawnEnemyForFloor(
@@ -1530,27 +1667,36 @@ export class GameSimulation {
             });
           }
         }
+      } else if (e.aiType === 'archdemon') {
+        // アークデーモン：プレイヤー足元にイオナズン大爆発予兆を召喚
+        if (bestDist > 180) {
+          this.moveCircleWithWallSlide(e, Math.cos(angle) * e.speed * speedMul * dt, Math.sin(angle) * e.speed * speedMul * dt, false);
+        }
+        e.actionTimer -= dt;
+        if (e.actionTimer <= 0 && bestDist < 400) {
+          e.actionTimer = this.isCoop ? 2.8 : 3.5;
+          this.groundTelegraphs.push({
+            id: this.nextId('gt'),
+            x: target.x,
+            y: target.y,
+            radius: 92,
+            damage: Math.round(e.atk * 1.35),
+            timer: 1.15,
+            maxTimer: 1.15,
+            color: '#ef4444'
+          });
+        }
       } else if (e.aiType === 'dash') {
         e.actionTimer -= dt;
         const burst = e.actionTimer < 0.35 ? 2.1 : 1.0;
-        if (e.actionTimer <= 0) e.actionTimer = 2.0;
-        this.moveCircleWithWallSlide(
-          e,
-          Math.cos(angle) * e.speed * burst * speedMul * dt,
-          Math.sin(angle) * e.speed * burst * speedMul * dt,
-          false
-        );
+        if (e.actionTimer <= 0) e.actionTimer = 1.75;
+        this.moveCircleWithWallSlide(e, Math.cos(angle) * e.speed * burst * speedMul * dt, Math.sin(angle) * e.speed * burst * speedMul * dt, false);
       } else {
-        this.moveCircleWithWallSlide(
-          e,
-          Math.cos(angle) * e.speed * speedMul * dt,
-          Math.sin(angle) * e.speed * speedMul * dt,
-          false
-        );
+        this.moveCircleWithWallSlide(e, Math.cos(angle) * e.speed * speedMul * dt, Math.sin(angle) * e.speed * speedMul * dt, false);
       }
 
       if (bestDist <= e.radius + target.radius + 4 && e.attackTimer <= 0) {
-        e.attackTimer = 0.75;
+        e.attackTimer = 0.52;
         this.damagePlayer(target, e.atk);
       }
     }
@@ -1628,7 +1774,7 @@ export class GameSimulation {
     const dmg = Math.max(1, Math.round(mitigated * (1 - stats.dmgReduce)));
 
     p.hp -= dmg;
-    p.invulnTimer = 0.5;
+    p.invulnTimer = 0.32;
     this.pushFloatingText(p.x, p.y - 24, `-${dmg}`, '#f87171', 15);
     this.pushSfx('hurt');
 
@@ -1688,6 +1834,25 @@ export class GameSimulation {
           if (p.downed) continue;
           if (Math.hypot(p.x - pr.x, p.y - pr.y) <= p.radius + pr.radius) {
             this.damagePlayer(p, pr.damage);
+            if (pr.appliesSlow && !p.downed) {
+              p.slowTimer = Math.max(p.slowTimer, 2.5);
+              this.pushFloatingText(p.x, p.y - 36, '鈍足！', '#86efac', 13);
+            }
+            if (pr.spawnFire) {
+              this.hazards.push({
+                id: this.nextId('hz'),
+                kind: 'fire',
+                fromEnemy: true,
+                ownerId: 'enemy',
+                x: pr.x,
+                y: pr.y,
+                radius: 44,
+                damagePerTick: Math.max(4, Math.round(pr.damage * 0.32)),
+                tickTimer: 0.35,
+                life: 3.0,
+                maxLife: 3.0
+              });
+            }
             hitPlayer = true;
             break;
           }
@@ -1795,6 +1960,9 @@ export class GameSimulation {
           for (const p of this.players) {
             if (!p.downed && Math.hypot(p.x - hz.x, p.y - hz.y) <= hz.radius + p.radius) {
               this.damagePlayer(p, hz.damagePerTick);
+              if (hz.kind === 'ice' && !p.downed) {
+                p.slowTimer = Math.max(p.slowTimer, 1.5);
+              }
             }
           }
         } else {
@@ -2033,6 +2201,35 @@ export class GameSimulation {
     }
   }
 
+  private updateGroundTelegraphs(dt: number): void {
+    const remain: GroundTelegraph[] = [];
+    for (const gt of this.groundTelegraphs) {
+      gt.timer -= dt;
+      if (gt.timer <= 0) {
+        this.effects.push({
+          id: this.nextId('fx'),
+          kind: 'explosion',
+          x: gt.x,
+          y: gt.y,
+          radius: gt.radius,
+          angle: 0,
+          color: '#f97316',
+          life: 0.38,
+          maxLife: 0.38
+        });
+        this.pushSfx('bomb');
+        for (const p of this.players) {
+          if (!p.downed && Math.hypot(p.x - gt.x, p.y - gt.y) <= gt.radius + p.radius * 0.7) {
+            this.damagePlayer(p, gt.damage);
+          }
+        }
+      } else {
+        remain.push(gt);
+      }
+    }
+    this.groundTelegraphs = remain;
+  }
+
   private updateGimmicks(dt: number): void {
     const timeSec = this.tick / 60;
     // 1. トゲ床トラップ（4.5秒周期: 0..2.6 idle / 2.6..3.4 warn / 3.4..4.5 active）
@@ -2124,6 +2321,7 @@ export class GameSimulation {
       chests: structuredClone(this.floorData.chests),
       traps: structuredClone(this.floorData.traps),
       fountains: structuredClone(this.floorData.fountains),
+      groundTelegraphs: structuredClone(this.groundTelegraphs),
       drops: structuredClone(this.drops),
       effects: structuredClone(this.effects),
       floatingTexts: structuredClone(this.floatingTexts),

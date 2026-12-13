@@ -10,16 +10,16 @@ import {
   rollItemRarity,
   rollLootForFloor
 } from '../src/data/equipment';
-import { ENEMY_ARCHETYPES, spawnEnemyForFloor } from '../src/data/enemies';
+import { ENEMY_ARCHETYPES, spawnEnemyByKind, spawnEnemyForFloor } from '../src/data/enemies';
 import { rollStartGacha } from '../src/data/gacha';
 import { generateDungeon, unpackExploredInto } from '../src/game/dungeonGenerator';
 import { createRng } from '../src/game/rng';
 import { GameSimulation } from '../src/game/simulation';
 
 describe('Ver 2.0 装備・レアリティ・敵データ', () => {
-  it('装備総数が100種以上、敵が14種定義されている', () => {
+  it('装備総数が100種以上、敵が26種定義されている', () => {
     expect(ALL_TEMPLATES.length).toBeGreaterThanOrEqual(110);
-    expect(ENEMY_ARCHETYPES.length).toBe(14);
+    expect(ENEMY_ARCHETYPES.length).toBe(26);
   });
 
   it('6段階レアリティ（N〜伝説）とアフィックス・売値が正しく生成される', () => {
@@ -47,13 +47,13 @@ describe('Ver 2.0 装備・レアリティ・敵データ', () => {
     expect(rarities.has('SSR')).toBe(true);
   });
 
-  it('階層進行で敵14種すべてが抽選可能になり、エリート個体は高HP＆高Gになる', () => {
+  it('階層進行で敵26種すべてが抽選可能になり、エリート個体は高HP＆高Gになる', () => {
     const kinds = new Set<string>();
-    for (let i = 0; i < 300; i++) {
-      const e = spawnEnemyForFloor(10, 100, 100, createRng(i + 1), 1, false);
+    for (let i = 0; i < 600; i++) {
+      const e = spawnEnemyForFloor(12, 100, 100, createRng(i + 1), 1, false);
       kinds.add(e.kind);
     }
-    expect(kinds.size).toBe(14);
+    expect(kinds.size).toBe(26);
 
     const normal = spawnEnemyForFloor(5, 100, 100, createRng(77), 1, false);
     const elite = spawnEnemyForFloor(5, 100, 100, createRng(77), 1, true);
@@ -394,5 +394,82 @@ describe('Ver 3.0 P2P同期欠損ゼロ・ギミック・リロール', () => {
     expect(p.gold).toBeLessThan(500);
     expect(p.campRerollCount).toBe(1);
     expect(p.campShop.map((o) => o.offerId)).not.toEqual(firstOfferIds);
+  });
+});
+
+describe('Ver 3.1 敵ハード強化・新モンスター12種ギミック', () => {
+  it('被弾後の無敵時間が0.32秒に短縮されている', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 4040);
+    sim.startExploringFromGacha();
+    const p = sim.players[0];
+    p.invulnTimer = 0;
+    sim.damagePlayer(p, 10);
+    expect(p.invulnTimer).toBeCloseTo(0.32, 2);
+  });
+
+  it('キングスライム撃破時にスライム3体へ分裂する', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 4141);
+    sim.startExploringFromGacha();
+    sim.enemies = [];
+    const p = sim.players[0];
+    const king = spawnEnemyByKind('king_slime', 3, p.x + 40, p.y, createRng(1), 1, false);
+    king.hp = 1;
+    sim.enemies.push(king);
+    p.mainAttackTimer = 0;
+
+    sim.step(1 / 60);
+    expect(sim.enemies.filter((e) => e.kind === 'slime').length).toBe(3);
+  });
+
+  it('きめんどうしが周囲の傷ついた敵を回復し、ブリザードマン氷エリアがプレイヤーを鈍足化する', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 4242);
+    sim.startExploringFromGacha();
+    sim.enemies = [];
+    const p = sim.players[0];
+
+    const injured = spawnEnemyByKind('goblin', 3, p.x + 250, p.y, createRng(2), 1, false);
+    injured.hp = 10;
+    const shaman = spawnEnemyByKind('shaman', 3, p.x + 280, p.y, createRng(3), 1, false);
+    shaman.actionTimer = 0;
+    sim.enemies.push(injured, shaman);
+
+    sim.step(1 / 60);
+    expect(injured.hp).toBeGreaterThan(10);
+
+    // ブリザードマンの氷結エリア
+    sim.enemies = [];
+    const bliz = spawnEnemyByKind('blizzard_man', 5, p.x + 120, p.y, createRng(4), 1, false);
+    bliz.actionTimer = 0;
+    sim.enemies.push(bliz);
+    sim.step(1 / 60);
+    expect(sim.hazards.some((h) => h.kind === 'ice')).toBe(true);
+
+    // 氷エリアの真上にプレイヤーを置くと鈍足になる
+    p.x = bliz.x;
+    p.y = bliz.y;
+    p.invulnTimer = 0;
+    for (let i = 0; i < 25; i++) sim.step(1 / 60);
+    expect(p.slowTimer).toBeGreaterThan(0);
+  });
+
+  it('アークデーモンが足元爆発予兆(GroundTelegraph)を生成し起爆する', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 4343);
+    sim.startExploringFromGacha();
+    sim.enemies = [];
+    const p = sim.players[0];
+    p.invulnTimer = 0;
+
+    const arch = spawnEnemyByKind('archdemon', 9, p.x + 180, p.y, createRng(5), 1, false);
+    arch.actionTimer = 0;
+    sim.enemies.push(arch);
+
+    sim.step(1 / 60);
+    expect(sim.groundTelegraphs.length).toBe(1);
+
+    const hpBefore = p.hp;
+    // 1.2秒進めて爆発させる
+    for (let i = 0; i < 75; i++) sim.step(1 / 60);
+    expect(sim.groundTelegraphs.length).toBe(0);
+    expect(p.hp).toBeLessThan(hpBefore);
   });
 });

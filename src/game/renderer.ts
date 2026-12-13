@@ -25,6 +25,18 @@ const ASSET_NAMES = [
   'enemy_mimic.png',
   'enemy_gargoyle.png',
   'enemy_reaper.png',
+  'enemy_king_slime.png',
+  'enemy_shaman.png',
+  'enemy_hellhound.png',
+  'enemy_chimera.png',
+  'enemy_living_armor.png',
+  'enemy_medusa.png',
+  'enemy_blizzard_man.png',
+  'enemy_devil_armor.png',
+  'enemy_killer_machine.png',
+  'enemy_dark_knight.png',
+  'enemy_archdemon.png',
+  'enemy_red_dragon.png',
   'chest_wood.png',
   'chest_silver.png',
   'chest_gold.png',
@@ -298,17 +310,36 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // 毒沼・炎上床（HazardZone）
+    // 毒沼・炎上床・氷結エリア（HazardZone）
     for (const hz of snapshot.hazards) {
       ctx.save();
       ctx.globalAlpha = Math.min(0.55, (hz.life / hz.maxLife) * 0.65);
-      ctx.fillStyle = hz.kind === 'poison' ? '#9333ea' : '#f97316';
+      ctx.fillStyle = hz.kind === 'poison' ? '#9333ea' : hz.kind === 'ice' ? '#0ea5e9' : '#f97316';
       ctx.beginPath();
       ctx.arc(hz.x, hz.y, hz.radius, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = hz.kind === 'poison' ? '#d8b4fe' : '#fde047';
+      ctx.strokeStyle = hz.kind === 'poison' ? '#d8b4fe' : hz.kind === 'ice' ? '#bae6fd' : '#fde047';
       ctx.lineWidth = 2;
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // アークデーモンの足元イオナズン大爆発予兆（GroundTelegraph）
+    for (const gt of snapshot.groundTelegraphs ?? []) {
+      const prog = 1 - Math.max(0, gt.timer) / Math.max(0.01, gt.maxTimer);
+      ctx.save();
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.2)';
+      ctx.strokeStyle = gt.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(gt.x, gt.y, gt.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.45)';
+      ctx.beginPath();
+      ctx.arc(gt.x, gt.y, gt.radius * prog, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
@@ -764,6 +795,16 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.arc(p.x, p.y, 24, 0, Math.PI * 2);
       ctx.stroke();
+    }
+
+    if (p.slowTimer > 0) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y + 8, 20, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
     if (p.invulnTimer > 0 && Math.floor(nowSec * 20) % 2 === 0) ctx.globalAlpha = 0.45;
