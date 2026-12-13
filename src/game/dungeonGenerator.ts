@@ -106,17 +106,18 @@ export function generateDungeon(floor: number, seed: number): FloorData {
   const rng = createRng((seed ^ (floor * 2654435761)) >>> 0);
   const biome = getBiomeForFloor(floor);
 
-  const width = Math.min(46, 32 + Math.floor((floor - 1) / 2) * 2);
-  const height = Math.min(34, 24 + Math.floor((floor - 1) / 2) * 2);
-  const targetRooms = Math.min(11, 6 + Math.floor(floor / 2));
+  // Ver 2.1: 約1.5倍のしっかり探索サイズ（B1F 44x34 -> 深層 60x46）
+  const width = Math.min(60, 44 + Math.floor((floor - 1) / 2) * 2);
+  const height = Math.min(46, 34 + Math.floor((floor - 1) / 2) * 2);
+  const targetRooms = Math.min(16, 9 + Math.floor(floor / 2));
 
   const tiles = new Array<number>(width * height).fill(0);
   const explored = new Array<number>(width * height).fill(0);
   const rooms: RoomRect[] = [];
 
-  for (let attempt = 0; attempt < 260 && rooms.length < targetRooms; attempt++) {
-    const rw = rng.int(5, 8);
-    const rh = rng.int(5, 7);
+  for (let attempt = 0; attempt < 420 && rooms.length < targetRooms; attempt++) {
+    const rw = rng.int(6, 10);
+    const rh = rng.int(6, 9);
     const rx = rng.int(2, width - rw - 3);
     const ry = rng.int(2, height - rh - 3);
 
@@ -194,8 +195,8 @@ export function generateDungeon(floor: number, seed: number): FloorData {
     connected.add(bestB);
   }
 
-  // ループ通路を1〜2本追加して探索を立体的に
-  const extraCorridors = rooms.length >= 5 ? 2 : 1;
+  // ループ通路を2〜3本追加して探索を立体的に
+  const extraCorridors = rooms.length >= 8 ? 3 : 2;
   for (let i = 0; i < extraCorridors; i++) {
     const a = rng.pick(rooms);
     const b = rng.pick(rooms);
@@ -255,10 +256,10 @@ export function generateDungeon(floor: number, seed: number): FloorData {
     y: (stairsRoom.cy + 0.5) * TILE_SIZE
   };
 
-  // マップ宝箱配置（スタート以外の部屋から2〜4個）
+  // マップ宝箱配置（スタート以外の部屋から3〜6個）
   const chests: MapChest[] = [];
   const candidateRooms = rooms.filter((r) => r.id !== startRoom.id);
-  const chestCount = Math.min(candidateRooms.length, rng.int(2, 4));
+  const chestCount = Math.min(candidateRooms.length, rng.int(3, 6));
   const usedRoomIds = new Set<number>();
 
   for (let i = 0; i < chestCount; i++) {

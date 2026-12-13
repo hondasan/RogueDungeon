@@ -227,18 +227,21 @@ export function spawnEnemyForFloor(
   const rank = getRankModifier(floor);
 
   const isMetal = !isElite && floor >= 2 && arch.kind === 'slime' && rng.chance(0.05);
-  const floorGrowth = Math.pow(1.21, floor - 1);
+  const floorGrowth = Math.pow(1.22, floor - 1);
   const coopMul = playerCount > 1 ? 1.38 : 1.0;
   const eliteHpMul = isElite ? 2.4 : 1.0;
   const eliteAtkMul = isElite ? 1.25 : 1.0;
 
+  // Ver 2.1: しっかり歯ごたえ型（HP・攻撃・速度 約+25%底上げ）
   const hp = isMetal
-    ? 14 + floor * 2
-    : Math.round(arch.baseHp * floorGrowth * rank.statMul * coopMul * eliteHpMul * rng.float(0.92, 1.08));
-  const atk = Math.round(arch.baseAtk * Math.pow(1.16, floor - 1) * rank.statMul * eliteAtkMul);
+    ? 16 + floor * 2
+    : Math.round(
+        arch.baseHp * 1.25 * floorGrowth * rank.statMul * coopMul * eliteHpMul * rng.float(0.92, 1.08)
+      );
+  const atk = Math.round(arch.baseAtk * 1.25 * Math.pow(1.17, floor - 1) * rank.statMul * eliteAtkMul);
   const def = isMetal
     ? 999
-    : Math.round(arch.baseDef * Math.pow(1.13, floor - 1) * rank.statMul);
+    : Math.round(arch.baseDef * Math.pow(1.14, floor - 1) * rank.statMul);
   const expValue = isMetal
     ? Math.round(95 * Math.pow(1.22, floor - 1))
     : Math.round(arch.baseExp * Math.pow(1.17, floor - 1) * rank.statMul * (isElite ? 2.2 : 1));
@@ -263,8 +266,8 @@ export function spawnEnemyForFloor(
     atk,
     def,
     speed: isMetal
-      ? arch.speed * 1.45
-      : arch.speed + Math.min(42, (floor - 1) * 2.5) + (isElite ? 10 : 0),
+      ? arch.speed * 1.5
+      : Math.round((arch.speed + Math.min(46, (floor - 1) * 2.8) + (isElite ? 10 : 0)) * 1.2),
     expValue,
     goldValue,
     tintColor: isMetal ? '#cbd5e1' : isElite ? '#facc15' : rank.tint,

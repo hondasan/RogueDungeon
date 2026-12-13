@@ -1,6 +1,7 @@
 import {
   WEAPON_TEMPLATES,
   calcPlayerStats,
+  evaluateEquipmentPower,
   instantiateEquipment,
   requiredExpForLevel,
   rollLootForFloor
@@ -55,7 +56,7 @@ export class GameSimulation {
   public isCoop = false;
 
   public waveCount = 1;
-  public waveTimer = 15;
+  public waveTimer = 12;
 
   private rng: Rng;
   private inputs = new Map<string, PlayerInput>();
@@ -192,7 +193,7 @@ export class GameSimulation {
     this.floatingTexts = [];
     this.orbHitCooldowns.clear();
     this.waveCount = 1;
-    this.waveTimer = 15;
+    this.waveTimer = 12;
 
     this.players.forEach((p, idx) => {
       const offsetX = this.players.length > 1 ? (idx === 0 ? -22 : 22) : 0;
@@ -218,11 +219,11 @@ export class GameSimulation {
       this.revealAround(p.x, p.y, 4);
     });
 
-    // サバイバー感が出る初期配置（部屋ごとに3〜5体）
+    // サバイバー感が出る初期配置（広い部屋に合わせて3〜5体）
     const rooms = this.floorData.rooms;
     for (let i = 1; i < rooms.length; i++) {
       const r = rooms[i];
-      const baseCount = this.rng.int(3, 4) + Math.min(2, Math.floor((floor - 1) / 2));
+      const baseCount = this.rng.int(3, 5) + Math.min(2, Math.floor((floor - 1) / 3));
       const count = this.isCoop ? baseCount + 1 : baseCount;
       for (let c = 0; c < count; c++) {
         const tx = this.rng.int(r.x + 1, r.x + r.w - 2);
@@ -343,6 +344,56 @@ export class GameSimulation {
     return earned;
   }
 
+  /**
+   * おすすめ最強装備を5枠へ自動装備し、残りをバッグへ戻す
+   */
+  public autoEquipBestInCamp(playerId: string): boolean {
+    if (this.phase !== 'camp') return false;
+    const p = this.players.find((pl) => pl.id === playerId);
+    if (!p) return false;
+
+    const prevMax = p.maxHp;
+    const pool: EquipmentItem[] = [p.equipment.mainWeapon];
+    if (p.equipment.subWeapon) pool.push(p.equipment.subWeapon);
+    if (p.equipment.armor) pool.push(p.equipment.armor);
+    if (p.equipment.shield) pool.push(p.equipment.shield);
+    if (p.equipment.accessory) pool.push(p.equipment.accessory);
+    pool.push(...p.campBag);
+
+    const byScore = (a: EquipmentItem, b: EquipmentItem) =>
+      evaluateEquipmentPower(b) - evaluateEquipmentPower(a);
+
+    const weapons = pool.filter((i) => i.slot === 'weapon').sort(byScore);
+    const armors = pool.filter((i) => i.slot === 'armor').sort(byScore);
+    const shields = pool.filter((i) => i.slot === 'shield').sort(byScore);
+    const accessories = pool.filter((i) => i.slot === 'accessory').sort(byScore);
+
+    p.equipment.mainWeapon = weapons[0];
+    p.equipment.subWeapon = weapons[1] ?? null;
+    p.equipment.armor = armors[0] ?? null;
+    p.equipment.shield = shields[0] ?? null;
+    p.equipment.accessory = accessories[0] ?? null;
+
+    const equippedUids = new Set<string>([p.equipment.mainWeapon.uid]);
+    if (p.equipment.subWeapon) equippedUids.add(p.equipment.subWeapon.uid);
+    if (p.equipment.armor) equippedUids.add(p.equipment.armor.uid);
+    if (p.equipment.shield) equippedUids.add(p.equipment.shield.uid);
+    if (p.equipment.accessory) equippedUids.add(p.equipment.accessory.uid);
+
+    p.campBag = pool.filter((i) => !equippedUids.has(i.uid));
+    p.mainSkillMaxCd = p.equipment.mainWeapon.skillCooldown ?? 4.6;
+    if (p.equipment.subWeapon) {
+      p.subSkillMaxCd = (p.equipment.subWeapon.skillCooldown ?? 5.0) * 1.2;
+    }
+
+    const stats = calcPlayerStats(p.level, p.equipment, p.passives);
+    p.maxHp = stats.maxHp;
+    const diff = stats.maxHp - prevMax;
+    p.hp = diff > 0 ? Math.min(p.maxHp, p.hp + diff) : Math.min(p.maxHp, p.hp);
+    p.campReady = false;
+    return true;
+  }
+
   public buyCampShopOffer(playerId: string, offerId: string): boolean {
     if (this.phase !== 'camp') return false;
     const p = this.players.find((pl) => pl.id === playerId);
@@ -403,6 +454,7 @@ export class GameSimulation {
     this.updateWaveSpawner(dt);
     this.updatePlayers(dt);
     this.updateEnemies(dt);
+    this.resolveEntityCollisions();
     this.updateProjectiles(dt);
     this.updateHazards(dt);
     this.updateDrops(dt);
@@ -420,15 +472,15 @@ export class GameSimulation {
     this.waveTimer -= dt;
     if (this.waveTimer > 0) return;
 
-    this.waveTimer = 15;
+    this.waveTimer = 12;
     this.waveCount += 1;
 
     const alive = this.players.filter((p) => !p.downed);
     if (alive.length === 0) return;
 
-    // 全体上限55体を超えない範囲で増援湧き
-    const roomBudget = Math.max(0, 55 - this.enemies.length);
-    const spawnCount = Math.min(roomBudget, Math.min(14, 4 + this.floor + this.waveCount));
+    // 全体上限65体を超えない範囲で増援湧き
+    const roomBudget = Math.max(0, 65 - this.enemies.length);
+    const spawnCount = Math.min(roomBudget, Math.min(16, 5 + this.floor + this.waveCount));
     if (spawnCount <= 0) return;
 
     const anchor = this.rng.pick(alive);
@@ -1441,6 +1493,70 @@ export class GameSimulation {
       if (bestDist <= e.radius + target.radius + 4 && e.attackTimer <= 0) {
         e.attackTimer = 0.75;
         this.damagePlayer(target, e.atk);
+      }
+    }
+  }
+
+  /**
+   * 敵のすり抜け禁止（プレイヤー vs 敵のソリッド押し出し）＋ 敵同士のソフト分離
+   */
+  private resolveEntityCollisions(): void {
+    // 1. 敵同士の重なり分離（通路封鎖や包囲網が機能するように）
+    const count = this.enemies.length;
+    for (let i = 0; i < count; i++) {
+      const a = this.enemies[i];
+      for (let j = i + 1; j < count; j++) {
+        const b = this.enemies[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const minDist = (a.radius + b.radius) * 0.92;
+        const distSq = dx * dx + dy * dy;
+        if (distSq >= minDist * minDist) continue;
+
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const ny = dist > 0.001 ? dy / dist : 0;
+        const overlap = minDist - dist;
+        this.moveCircleWithWallSlide(a, -nx * overlap * 0.45, -ny * overlap * 0.45, a.aiType === 'ghost');
+        this.moveCircleWithWallSlide(b, nx * overlap * 0.45, ny * overlap * 0.45, b.aiType === 'ghost');
+      }
+    }
+
+    // 2. プレイヤー vs 敵のソリッド衝突（敵の体を真っ直ぐすり抜けられない）
+    for (const p of this.players) {
+      if (p.downed) continue;
+      for (const e of this.enemies) {
+        const dx = p.x - e.x;
+        const dy = p.y - e.y;
+        const minDist = p.radius + e.radius;
+        const distSq = dx * dx + dy * dy;
+        if (distSq >= minDist * minDist) continue;
+
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const ny = dist > 0.001 ? dy / dist : 0;
+        const overlap = minDist - dist;
+
+        const playerRatio = e.aiType === 'tank' || e.isElite ? 0.88 : 0.75;
+        const enemyRatio = 1 - playerRatio;
+
+        this.moveCircleWithWallSlide(p, nx * overlap * playerRatio, ny * overlap * playerRatio, false);
+        this.moveCircleWithWallSlide(
+          e,
+          -nx * overlap * enemyRatio,
+          -ny * overlap * enemyRatio,
+          e.aiType === 'ghost'
+        );
+
+        // 壁際などで敵が動けなかった場合、残りの重なりもプレイヤー側を押し出して絶対すり抜けさせない
+        const rx = p.x - e.x;
+        const ry = p.y - e.y;
+        const rDist = Math.hypot(rx, ry);
+        if (rDist < minDist) {
+          const rnx = rDist > 0.001 ? rx / rDist : nx;
+          const rny = rDist > 0.001 ? ry / rDist : ny;
+          this.moveCircleWithWallSlide(p, rnx * (minDist - rDist), rny * (minDist - rDist), false);
+        }
       }
     }
   }

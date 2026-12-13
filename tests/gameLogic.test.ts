@@ -124,18 +124,78 @@ describe('Ver 2.0 フルオート2武器・ウェーブ・キャンプ・難易�
     expect(p.hp).toBeLessThan(p.maxHp);
   });
 
-  it('15秒経過で増援ウェーブが発生し、ウェーブ数と敵数が増える', () => {
+  it('12秒経過で増援ウェーブが発生し、ウェーブ数と敵数が増える', () => {
     const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 444);
     sim.startExploringFromGacha();
     const initialCount = sim.enemies.length;
     expect(sim.waveCount).toBe(1);
 
-    // 15.1秒分進める
-    for (let i = 0; i < 15 * 60 + 10; i++) {
+    // 12.1秒分進める
+    for (let i = 0; i < 12 * 60 + 10; i++) {
       sim.step(1 / 60);
     }
     expect(sim.waveCount).toBe(2);
     expect(sim.enemies.length).toBeGreaterThan(initialCount);
+  });
+
+  it('プレイヤーは敵の体をすり抜けられず、敵同士も同座標に重なり続けない', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 611);
+    sim.startExploringFromGacha();
+    sim.enemies = [];
+    const p = sim.players[0];
+
+    // プレイヤーの右隣に大型ゴーレムを配置（攻撃・被弾を外して純粋に衝突を確認）
+    const golem = spawnEnemyForFloor(4, p.x + 44, p.y, createRng(1), 1, false);
+    golem.kind = 'golem';
+    golem.aiType = 'tank';
+    golem.radius = 24;
+    golem.hp = 99999;
+    golem.maxHp = 99999;
+    golem.speed = 0;
+    const golemStartX = golem.x;
+    sim.enemies.push(golem);
+
+    // 右方向へ2秒間押し続けても、ゴーレムの向こう側へすり抜けない
+    p.invulnTimer = 999;
+    p.mainAttackTimer = 999;
+    p.mainSkillTimer = 999;
+    sim.setInput('p1', { moveX: 1, moveY: 0, heal: false });
+    for (let i = 0; i < 120; i++) {
+      sim.step(1 / 60);
+    }
+    expect(p.x).toBeLessThan(golem.x + golem.radius);
+    expect(Math.hypot(p.x - golem.x, p.y - golem.y)).toBeGreaterThanOrEqual(
+      p.radius + golem.radius - 2
+    );
+    expect(golem.x).toBeGreaterThanOrEqual(golemStartX);
+
+    // 敵同士が同座標に重なっていても1ステップで分離し始める
+    const e1 = spawnEnemyForFloor(1, p.x + 120, p.y, createRng(2), 1, false);
+    const e2 = spawnEnemyForFloor(1, p.x + 120, p.y, createRng(3), 1, false);
+    e1.speed = 0;
+    e2.speed = 0;
+    sim.enemies.push(e1, e2);
+    sim.step(1 / 60);
+    expect(Math.hypot(e1.x - e2.x, e1.y - e2.y)).toBeGreaterThan(1);
+  });
+
+  it('おすすめ最強装備ボタンで5枠へ自動装備され、旧装備はバッグに戻る', () => {
+    const sim = new GameSimulation([{ id: 'p1', name: 'P1', colorIndex: 1 }], 711);
+    sim.startExploringFromGacha();
+    const p = sim.players[0];
+    p.x = sim.floorData.stairsPoint.x;
+    p.y = sim.floorData.stairsPoint.y;
+    sim.step(1 / 60);
+    expect(sim.phase).toBe('camp');
+
+    const legendSword = instantiateEquipment(WEAPON_TEMPLATES[5], 'LEGEND', 'gold', []);
+    const ssrAxe = instantiateEquipment(WEAPON_TEMPLATES[10], 'SSR', 'gold', []);
+    p.campBag.push(legendSword, ssrAxe);
+
+    expect(sim.autoEquipBestInCamp('p1')).toBe(true);
+    expect(p.equipment.mainWeapon.uid).toBe(legendSword.uid);
+    expect(p.equipment.subWeapon?.uid).toBe(ssrAxe.uid);
+    expect(p.campBag.some((it) => it.templateId === 'w_sword_1')).toBe(true);
   });
 
   it('2人プレイ時、どちらか1人が階段を踏んだ瞬間に2人まとめてキャンプへ進む', () => {

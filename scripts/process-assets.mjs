@@ -60,6 +60,7 @@ const TILE_FILES = [
 ];
 
 const BG_FILES = ['title_bg.png', 'camp_bg.png'];
+const FAVICON_FILE = 'favicon.png';
 
 function isBackgroundCandidate(r, g, b) {
   const max = Math.max(r, g, b);
@@ -194,6 +195,7 @@ async function processSprite(inputPath, outputPath, targetSize) {
   const cropped = await sharp(data, { raw: { width, height, channels: 4 } })
     .extract({ left: minX, top: minY, width: cropW, height: cropH })
     .resize(innerSize, innerSize, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png()
     .toBuffer();
 
   await sharp({
@@ -256,6 +258,13 @@ async function main() {
     await sharp(src).resize(1280, 720, { fit: 'cover' }).png().toFile(path.join(OUT_DIR, file));
     count++;
     console.log(`Processed bg: ${file}`);
+  }
+
+  const favSrc = path.join(RAW_DIR, FAVICON_FILE);
+  if (fs.existsSync(favSrc)) {
+    await processSprite(favSrc, path.resolve('public', FAVICON_FILE), 180);
+    count++;
+    console.log(`Processed favicon: ${FAVICON_FILE}`);
   }
 
   console.log(`Done! Processed ${count} assets. Missing: ${missing.length}`);

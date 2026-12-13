@@ -50,6 +50,7 @@ class GameApp {
   private lastSnapshotSentAt = 0;
   private lastInputSentAt = 0;
   private gachaRolling = false;
+  private campTab: 'equip' | 'shop' = 'equip';
   private lastResultNewRecord = false;
   private gameOverRecorded = false;
 
@@ -395,6 +396,13 @@ class GameApp {
             this.refreshCampUI();
           }
           break;
+        case 'camp_auto_equip':
+          if (this.sim && this.phase === 'camp') {
+            this.sim.autoEquipBestInCamp('p2');
+            this.syncCampToGuest();
+            this.refreshCampUI();
+          }
+          break;
         case 'camp_buy_shop':
           if (this.sim && this.phase === 'camp') {
             this.sim.buyCampShopOffer('p2', msg.offerId);
@@ -522,6 +530,7 @@ class GameApp {
 
   private enterCampUI(floor: number): void {
     this.phase = 'camp';
+    this.campTab = 'equip';
     this.hud.show(false);
     this.input.updateTouchVisibility(false);
     sound.play('stairs');
@@ -534,7 +543,22 @@ class GameApp {
     const players = this.netMode === 'guest' ? this.guestPlayers : this.sim?.players ?? [];
     if (players.length === 0) return;
 
-    renderCampScreen(this.uiLayer, floor, players, this.localPlayerId, {
+    renderCampScreen(this.uiLayer, floor, players, this.localPlayerId, this.campTab, {
+      onSwitchTab: (tab) => {
+        this.campTab = tab;
+        this.refreshCampUI(floor);
+      },
+      onAutoEquipBest: () => {
+        sound.play('levelup');
+        if (this.netMode === 'guest') {
+          this.peer.send({ type: 'camp_auto_equip' });
+        } else if (this.sim) {
+          this.sim.autoEquipBestInCamp(this.localPlayerId);
+          this.showToast('おすすめ最強装備に切り替えました！');
+          this.syncCampToGuest();
+          this.refreshCampUI(floor);
+        }
+      },
       onEquipItem: (itemUid, targetSlot) => {
         sound.play('chest');
         if (this.netMode === 'guest') {

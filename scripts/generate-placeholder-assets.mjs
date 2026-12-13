@@ -562,6 +562,18 @@ async function main() {
     count++;
   }
 
+  const faviconSvg = wrapSpriteSvg(`
+    <rect x="8" y="8" width="112" height="112" rx="26" fill="#2b213a" stroke="#eab308" stroke-width="6"/>
+    <rect x="24" y="42" width="80" height="58" rx="11" fill="#eab308" stroke="#3b2417" stroke-width="5"/>
+    <rect x="28" y="44" width="72" height="16" rx="5" fill="#fef08a"/>
+    <path d="M24 62 L104 62" stroke="#3b2417" stroke-width="4.5"/>
+    <rect x="54" y="54" width="20" height="22" rx="5" fill="#fde047" stroke="#3b2417" stroke-width="3.5"/>
+    <polygon points="64,58 70,65 64,72 58,65" fill="#ef4444"/>
+    <path d="M88 18 L92 10 L96 18 L104 22 L96 26 L92 34 L88 26 L80 22 Z" fill="#fef08a"/>
+  `);
+  await sharp(Buffer.from(faviconSvg)).resize(180, 180).png().toFile(path.resolve('public/favicon.png'));
+  count++;
+
   console.log(`Generated ${count} placeholder fantasy assets in ${OUT_DIR}`);
 }
 

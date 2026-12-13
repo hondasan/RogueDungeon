@@ -51,7 +51,14 @@ describe('generateDungeon', () => {
 
       const reachable = bfsReachable(d.tiles, d.width, d.height, sx, sy);
       expect(reachable.has(gy * d.width + gx)).toBe(true);
-      expect(d.chests.length).toBeGreaterThanOrEqual(2);
+      expect(d.chests.length).toBeGreaterThanOrEqual(3);
+      if (floor === 1) {
+        expect(d.width).toBe(44);
+        expect(d.height).toBe(34);
+      } else if (floor === 30) {
+        expect(d.width).toBe(60);
+        expect(d.height).toBe(46);
+      }
     }
   });
 

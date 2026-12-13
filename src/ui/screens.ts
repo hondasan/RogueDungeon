@@ -1,4 +1,4 @@
-import { RARITY_META, calcPlayerStats } from '../data/equipment';
+import { RARITY_META, calcPlayerStats, evaluateEquipmentPower } from '../data/equipment';
 import { getPassiveDef } from '../data/passives';
 import type {
   EquipSlot,
@@ -51,7 +51,8 @@ export function renderEquipmentCard(
   item: EquipmentItem,
   compareAgainst: PlayerEquipment | null,
   actionHtml = '',
-  weaponTarget: WeaponSlotTarget = 'mainWeapon'
+  weaponTarget: WeaponSlotTarget = 'mainWeapon',
+  isUpgrade = false
 ): string {
   const meta = RARITY_META[item.rarity];
   const cur = compareAgainst ? getCurrentForSlot(compareAgainst, item.slot, weaponTarget) : null;
@@ -98,7 +99,7 @@ export function renderEquipmentCard(
             <span style="color:#fde047;">売値 ${item.sellPrice}G</span>
           </div>
           <div class="equip-name">
-            <span class="rarity-badge">${meta.label}</span>${escapeHtml(item.name)}
+            <span class="rarity-badge">${meta.label}</span>${escapeHtml(item.name)}${isUpgrade ? '<span class="up-badge">UP! おすすめ</span>' : ''}
           </div>
         </div>
       </div>
@@ -394,7 +395,10 @@ export function renderCampScreen(
   floor: number,
   players: PlayerState[],
   localPlayerId: string,
+  activeTab: 'equip' | 'shop',
   handlers: {
+    onSwitchTab: (tab: 'equip' | 'shop') => void;
+    onAutoEquipBest: () => void;
     onEquipItem: (itemUid: string, targetSlot?: WeaponSlotTarget) => void;
     onUnequipSub: () => void;
     onSwapWeapons: () => void;
@@ -451,6 +455,18 @@ export function renderCampScreen(
     })
     .join('');
 
+  // UP!判定（現在の対応スロットより総合スコアが高ければおすすめ表示）
+  const isItemUpgrade = (item: EquipmentItem): boolean => {
+    const score = evaluateEquipmentPower(item);
+    if (item.slot === 'weapon') {
+      const mainScore = evaluateEquipmentPower(me.equipment.mainWeapon);
+      const subScore = me.equipment.subWeapon ? evaluateEquipmentPower(me.equipment.subWeapon) : 0;
+      return score > Math.min(mainScore, subScore);
+    }
+    const cur = getCurrentForSlot(me.equipment, item.slot);
+    return score > (cur ? evaluateEquipmentPower(cur) : 0);
+  };
+
   // 3. 持ち帰り＆外した装備バッグ（何度でも付け替え直し可）
   const totalBagGold = me.campBag.reduce((s, it) => s + it.sellPrice, 0);
   const bagHtml =
@@ -466,12 +482,16 @@ export function renderCampScreen(
                 : `<div class="btn-row" style="margin-top:8px;">
                      <button type="button" class="dq-btn green sm" style="flex:1;" data-equip-main="${item.uid}">装備する</button>
                    </div>`;
-            return renderEquipmentCard(item, me.equipment, actionHtml, 'mainWeapon');
+            return renderEquipmentCard(item, me.equipment, actionHtml, 'mainWeapon', isItemUpgrade(item));
           })
           .join('')
       : '<div style="font-size:12px;color:#94a3b8;padding:8px;">バッグは空です（装備中の品はいつでも変更できます）</div>';
 
   // 4. パッシブ＆回復ショップ
+  const buyableCount = me.campShop.filter(
+    (o) => !o.purchased && me.gold >= o.cost && !(o.kind === 'potion' && me.potions >= me.maxPotions)
+  ).length;
+
   const shopHtml = me.campShop
     .map((offer) => {
       const canAfford = me.gold >= offer.cost;
@@ -497,13 +517,47 @@ export function renderCampScreen(
     })
     .join('');
 
+  const equipTabBody = `
+    <div class="camp-auto-bar">
+      <button id="btn-auto-equip" type="button" class="dq-btn" style="flex:1;min-width:210px;">
+        ✨ おすすめ最強装備にする
+      </button>
+      ${
+        me.campBag.length > 0
+          ? `<button id="btn-sell-all-bag" type="button" class="dq-btn ghost sm">未装備をまとめて売却 (+${totalBagGold}G)</button>`
+          : ''
+      }
+    </div>
+    <div class="camp-section-title" style="margin-top:4px;">
+      <span>▼ 装備中（5枠・2武器同時オート発動）</span>
+    </div>
+    <div class="camp-current-bar">${currentBarHtml}</div>
+
+    <div class="camp-section-title">
+      <span>▼ 宝箱＆予備バッグ（${me.campBag.length}個｜出発時に未装備は自動売却）</span>
+    </div>
+    <div class="camp-loot-list">${bagHtml}</div>
+  `;
+
+  const shopTabBody = `
+    <div class="camp-section-title" style="margin-top:4px;">
+      <span>▼ キャンプ行商（所持ゴールド: 🪙${me.gold}G）</span>
+      ${
+        me.campBag.length > 0
+          ? `<button id="btn-sell-all-bag" type="button" class="dq-btn sm">未装備を売ってGを増やす (+${totalBagGold}G)</button>`
+          : ''
+      }
+    </div>
+    <div class="camp-shop-grid">${shopHtml}</div>
+  `;
+
   root.innerHTML = `
     <div class="screen-backdrop" style="background-image: linear-gradient(rgba(12,9,18,0.58), rgba(12,9,18,0.9)), url('./assets/camp_bg.png');">
       <div class="dq-panel wide">
         <div class="title-header">
           <div class="game-badge">安全な焚き火キャンプ（B${floor}F → B${floor + 1}F）</div>
           <h2 style="margin:4px 0;color:#fef08a;">B${floor}F 突破！ HPが20%回復した！</h2>
-          <p class="game-subtitle">何度でも装備を付け替え直しOK！余った装備は自動で売ってパッシブを買おう！</p>
+          <p class="game-subtitle">「✨ おすすめ最強装備」で簡単セット！余った装備は自動で売ってパッシブを買おう！</p>
         </div>
 
         <div class="camp-section-title">
@@ -511,25 +565,16 @@ export function renderCampScreen(
         </div>
         ${statusSectionHtml}
 
-        <div class="camp-section-title">
-          <span>▼ 装備中（5枠・2武器同時オート発動）</span>
+        <div class="camp-tabs">
+          <button id="tab-camp-equip" type="button" class="camp-tab-btn ${activeTab === 'equip' ? 'active' : ''}">
+            ⚔ 装備＆バッグ <span class="up-badge" style="background:#38bdf8;color:#082f49;">${me.campBag.length}</span>
+          </button>
+          <button id="tab-camp-shop" type="button" class="camp-tab-btn ${activeTab === 'shop' ? 'active' : ''}">
+            🪙 パッシブショップ ${buyableCount > 0 ? `<span class="up-badge">${buyableCount}買える</span>` : ''}
+          </button>
         </div>
-        <div class="camp-current-bar">${currentBarHtml}</div>
 
-        <div class="camp-section-title">
-          <span>▼ 宝箱＆予備バッグ（${me.campBag.length}個｜出発時に未装備は自動売却）</span>
-          ${
-            me.campBag.length > 0
-              ? `<button id="btn-sell-all-bag" type="button" class="dq-btn sm">未装備をまとめて売却 (+${totalBagGold}G)</button>`
-              : ''
-          }
-        </div>
-        <div class="camp-loot-list">${bagHtml}</div>
-
-        <div class="camp-section-title">
-          <span>▼ キャンプ行商（所持ゴールド: 🪙${me.gold}G）</span>
-        </div>
-        <div class="camp-shop-grid">${shopHtml}</div>
+        ${activeTab === 'equip' ? equipTabBody : shopTabBody}
 
         <div style="text-align:center;margin-top:16px;">
           ${
@@ -544,6 +589,9 @@ export function renderCampScreen(
     </div>
   `;
 
+  root.querySelector('#tab-camp-equip')?.addEventListener('click', () => handlers.onSwitchTab('equip'));
+  root.querySelector('#tab-camp-shop')?.addEventListener('click', () => handlers.onSwitchTab('shop'));
+  root.querySelector('#btn-auto-equip')?.addEventListener('click', handlers.onAutoEquipBest);
   root.querySelector('#btn-swap-weapons')?.addEventListener('click', handlers.onSwapWeapons);
   root.querySelector('#btn-unequip-sub')?.addEventListener('click', handlers.onUnequipSub);
   root.querySelector('#btn-sell-all-bag')?.addEventListener('click', handlers.onSellAllBag);

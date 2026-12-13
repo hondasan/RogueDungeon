@@ -695,7 +695,11 @@ export class GameRenderer {
     localPlayerId: string
   ): void {
     const isNarrow = viewW <= 600;
-    const scale = isNarrow ? 2.4 : 3;
+    const maxDim = isNarrow ? 104 : 150;
+    const scale = Math.max(
+      1.5,
+      Math.min(2.6, maxDim / Math.max(floorData.width, floorData.height))
+    );
     const mw = floorData.width * scale;
     const mh = floorData.height * scale;
     const mx = viewW - mw - 12;

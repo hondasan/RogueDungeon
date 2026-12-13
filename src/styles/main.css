@@ -839,6 +839,55 @@ body {
   border-color: rgba(255, 255, 255, 0.16);
 }
 
+.camp-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+
+.camp-tab-btn {
+  flex: 1;
+  appearance: none;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 11px;
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-sub);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.camp-tab-btn.active {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: var(--accent-gold);
+  color: #fef08a;
+}
+
+.up-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #22c55e;
+  color: #052e16;
+  margin-left: 5px;
+}
+
+.camp-auto-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
 .toast-banner {
   position: fixed;
   top: 14px;

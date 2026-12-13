@@ -423,6 +423,7 @@ export type NetMessage =
   | { type: 'camp_unequip_sub' }
   | { type: 'camp_swap_weapons' }
   | { type: 'camp_sell_all' }
+  | { type: 'camp_auto_equip' }
   | { type: 'camp_buy_shop'; offerId: string }
   | { type: 'camp_ready'; ready: boolean }
   | { type: 'camp_state'; players: PlayerState[] }

@@ -636,3 +636,46 @@ export function calcPlayerStats(
 export function requiredExpForLevel(level: number): number {
   return Math.round(24 * Math.pow(level, 1.38) + level * 12);
 }
+
+/**
+ * おすすめ最強装備ボタン・UP!バッジ用の総合スコア算出
+ */
+export function evaluateEquipmentPower(item: EquipmentItem): number {
+  let score =
+    item.atkBonus * 3.2 +
+    item.defBonus * 2.6 +
+    item.hpBonus * 0.45 +
+    item.spdBonus * 65 +
+    item.critBonus * 85 +
+    item.cdReduction * 95 +
+    item.hpRegen * 9 +
+    (item.reviveOnce ? 55 : 0);
+
+  for (const af of item.affixes) {
+    switch (af.kind) {
+      case 'extra_proj':
+        score += 36 * af.value;
+        break;
+      case 'lifesteal':
+        score += af.value * 4.5;
+        break;
+      case 'dmg_reduce':
+        score += af.value * 3.2;
+        break;
+      case 'range':
+      case 'cd':
+      case 'crit':
+      case 'move_spd':
+        score += af.value * 2.0;
+        break;
+      case 'crit_dmg':
+        score += af.value * 0.9;
+        break;
+      case 'gold_bonus':
+      case 'exp_bonus':
+        score += af.value * 0.6;
+        break;
+    }
+  }
+  return Math.round(score);
+}
