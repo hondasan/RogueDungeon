@@ -1,0 +1,773 @@
+:root {
+  --bg-dark: #14101a;
+  --panel-bg: rgba(24, 19, 32, 0.94);
+  --panel-border: #eab308;
+  --panel-border-soft: rgba(251, 191, 36, 0.45);
+  --text-main: #fefce8;
+  --text-sub: #cbd5e1;
+  --accent-gold: #fbbf24;
+  --accent-blue: #38bdf8;
+  --accent-green: #4ade80;
+  --accent-red: #f87171;
+  font-family: 'Hiragino Maru Gothic ProN', 'Yu Gothic UI', 'Meiryo', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-dark);
+  color: var(--text-main);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* ====== オーバーレイUI共通 ====== */
+#ui-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+
+#ui-layer.interactive {
+  pointer-events: auto;
+}
+
+.screen-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background-color: rgba(12, 9, 18, 0.78);
+  background-size: cover;
+  background-position: center;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+.dq-panel {
+  width: 100%;
+  max-width: 680px;
+  max-height: 94vh;
+  overflow-y: auto;
+  background: var(--panel-bg);
+  border: 3px solid var(--text-main);
+  box-shadow: 0 0 0 3px #1c1917, 0 18px 42px rgba(0, 0, 0, 0.75);
+  border-radius: 16px;
+  padding: 20px 22px;
+}
+
+.dq-panel.wide {
+  max-width: 820px;
+}
+
+.title-header {
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.game-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.18);
+  border: 1px solid var(--panel-border);
+  color: var(--accent-gold);
+  margin-bottom: 8px;
+}
+
+.game-title {
+  margin: 0;
+  font-size: clamp(24px, 4.6vw, 38px);
+  line-height: 1.2;
+  color: #fef08a;
+  text-shadow: 0 3px 0 #78350f, 0 6px 14px rgba(0, 0, 0, 0.7);
+}
+
+.game-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--text-sub);
+}
+
+.record-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.record-card {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1.5px solid var(--panel-border-soft);
+  border-radius: 10px;
+  padding: 10px 12px;
+  text-align: center;
+}
+
+.record-card .label {
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.record-card .val {
+  font-size: 22px;
+  font-weight: 900;
+  color: var(--accent-gold);
+  margin-top: 2px;
+}
+
+.name-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.name-input-row label {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dq-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: rgba(10, 8, 16, 0.85);
+  color: var(--text-main);
+  font-size: 15px;
+  font-weight: 700;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.dq-input:focus {
+  border-color: var(--accent-gold);
+}
+
+.btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.btn-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dq-btn {
+  appearance: none;
+  border: 2px solid #fefce8;
+  border-radius: 12px;
+  padding: 12px 18px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #1c1917;
+  background: linear-gradient(180deg, #fde047 0%, #eab308 100%);
+  box-shadow: 0 4px 0 #854d0e;
+  cursor: pointer;
+  transition: transform 0.08s ease;
+  text-align: center;
+}
+
+.dq-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #854d0e;
+}
+
+.dq-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dq-btn.blue {
+  color: #f8fafc;
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  box-shadow: 0 4px 0 #075985;
+}
+
+.dq-btn.green {
+  color: #052e16;
+  background: linear-gradient(180deg, #86efac 0%, #22c55e 100%);
+  box-shadow: 0 4px 0 #166534;
+}
+
+.dq-btn.ghost {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.5);
+}
+
+.dq-btn.danger {
+  color: #fff;
+  background: linear-gradient(180deg, #f87171 0%, #dc2626 100%);
+  box-shadow: 0 4px 0 #7f1d1d;
+}
+
+.controls-guide {
+  margin-top: 14px;
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-sub);
+}
+
+.settings-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+/* ====== ロビー ====== */
+.room-code-box {
+  background: rgba(0, 0, 0, 0.45);
+  border: 2px dashed var(--accent-gold);
+  border-radius: 12px;
+  padding: 14px;
+  text-align: center;
+  margin: 12px 0;
+}
+
+.room-code-big {
+  font-size: clamp(28px, 6vw, 40px);
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: #fef08a;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 8px 0;
+}
+
+.status-pill.ok {
+  background: rgba(74, 222, 128, 0.2);
+  color: var(--accent-green);
+}
+
+/* ====== 出発ガチャ ====== */
+.gacha-stage {
+  text-align: center;
+  padding: 10px 0;
+}
+
+.gacha-chest-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 10px;
+  transition: transform 0.15s ease;
+}
+
+.gacha-chest-btn:hover {
+  transform: scale(1.06);
+}
+
+.gacha-chest-img {
+  width: 118px;
+  height: 118px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 18px rgba(251, 191, 36, 0.4));
+}
+
+.gacha-chest-img.shaking {
+  animation: chestShake 0.45s ease-in-out infinite;
+}
+
+@keyframes chestShake {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1.02);
+  }
+  25% {
+    transform: rotate(-8deg) scale(1.06);
+  }
+  75% {
+    transform: rotate(8deg) scale(1.06);
+  }
+}
+
+.gacha-results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+/* ====== 装備カード・差分比較 ====== */
+.equip-card {
+  background: rgba(255, 255, 255, 0.06);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 12px;
+  padding: 12px;
+  text-align: left;
+}
+
+.equip-card.rarity-wood {
+  border-color: #d97706;
+}
+
+.equip-card.rarity-silver {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.equip-card.rarity-gold {
+  border-color: #facc15;
+  background: rgba(250, 204, 21, 0.11);
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.2);
+}
+
+.equip-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.equip-icon {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 8px;
+  padding: 4px;
+  flex-shrink: 0;
+}
+
+.equip-name {
+  font-size: 16px;
+  font-weight: 900;
+  color: #fef08a;
+}
+
+.equip-slot-badge {
+  font-size: 11px;
+  color: var(--text-sub);
+}
+
+.equip-desc {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-sub);
+  line-height: 1.45;
+}
+
+.diff-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.diff-tag {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.diff-up {
+  color: var(--accent-green);
+}
+
+.diff-down {
+  color: var(--accent-red);
+}
+
+.diff-same {
+  color: #94a3b8;
+}
+
+/* ====== 探索HUD ====== */
+#hud-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px
+    max(10px, env(safe-area-inset-left));
+}
+
+.hud-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hud-status-box {
+  background: rgba(16, 12, 24, 0.8);
+  border: 2px solid rgba(254, 240, 138, 0.65);
+  border-radius: 10px;
+  padding: 7px 10px;
+  min-width: 196px;
+  max-width: 48vw;
+  pointer-events: auto;
+}
+
+.hud-lv-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 900;
+  margin-bottom: 4px;
+}
+
+.bar-track {
+  width: 100%;
+  height: 10px;
+  background: rgba(0, 0, 0, 0.65);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.bar-fill-hp {
+  height: 100%;
+  background: linear-gradient(90deg, #22c55e, #4ade80);
+  transition: width 0.1s linear;
+}
+
+.bar-fill-exp {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+}
+
+.hud-bar-text {
+  font-size: 11px;
+  font-weight: 700;
+  margin: 2px 0 4px;
+  display: flex;
+  justify-content: space-between;
+}
+
+.hud-equip-strip {
+  display: flex;
+  gap: 5px;
+  margin-top: 5px;
+  align-items: center;
+}
+
+.hud-equip-mini {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  padding: 2px;
+  object-fit: contain;
+}
+
+.hud-center-badge {
+  background: rgba(16, 12, 24, 0.82);
+  border: 2px solid rgba(251, 191, 36, 0.65);
+  border-radius: 999px;
+  padding: 5px 14px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 900;
+  color: #fef08a;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hud-mini-btn {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: #fff;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.hud-ally-box {
+  margin-top: 6px;
+  background: rgba(16, 12, 24, 0.78);
+  border: 1.5px solid rgba(244, 114, 182, 0.6);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  max-width: 196px;
+}
+
+.hud-pc-hint {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(12, 10, 18, 0.72);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+/* ====== タッチコントロール ====== */
+#touch-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.touch-zone-left {
+  position: absolute;
+  left: 0;
+  top: 25%;
+  bottom: 0;
+  width: 48%;
+  pointer-events: auto;
+}
+
+.joy-hint {
+  position: absolute;
+  left: 22px;
+  bottom: max(22px, env(safe-area-inset-bottom));
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+  border: 1.5px dashed rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  padding: 6px 12px;
+}
+
+.joy-base {
+  position: fixed;
+  width: 110px;
+  height: 110px;
+  margin-left: -55px;
+  margin-top: -55px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+}
+
+.joy-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(253, 224, 71, 0.85);
+  border: 2px solid #1c1917;
+}
+
+.touch-zone-right {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: 210px;
+  height: 195px;
+  pointer-events: auto;
+}
+
+.tbtn {
+  position: absolute;
+  border-radius: 50%;
+  border: 2.5px solid #fefce8;
+  color: #fff;
+  font-weight: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+  touch-action: none;
+  cursor: pointer;
+}
+
+.tbtn.pressed {
+  transform: scale(0.92);
+  filter: brightness(1.15);
+}
+
+.tbtn-attack {
+  right: 4px;
+  bottom: 4px;
+  width: 84px;
+  height: 84px;
+  font-size: 13px;
+  background: radial-gradient(circle at 35% 35%, #fb923c, #dc2626);
+}
+
+.tbtn-skill {
+  right: 102px;
+  bottom: 18px;
+  width: 64px;
+  height: 64px;
+  font-size: 12px;
+  background: radial-gradient(circle at 35% 35%, #60a5fa, #2563eb);
+}
+
+.tbtn-dash {
+  right: 14px;
+  bottom: 102px;
+  width: 60px;
+  height: 60px;
+  font-size: 12px;
+  background: radial-gradient(circle at 35% 35%, #a78bfa, #6d28d9);
+}
+
+.tbtn-heal {
+  right: 92px;
+  bottom: 96px;
+  width: 56px;
+  height: 56px;
+  font-size: 11px;
+  background: radial-gradient(circle at 35% 35%, #4ade80, #15803d);
+}
+
+.tbtn.on-cooldown {
+  opacity: 0.55;
+}
+
+.tbtn-cd {
+  font-size: 11px;
+  color: #fef08a;
+}
+
+.tbtn-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #1c1917;
+  border: 1.5px solid #4ade80;
+  color: #4ade80;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ====== キャンプ ====== */
+.camp-loot-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.camp-current-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.camp-slot-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.camp-slot-pill img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.toast-banner {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: #1e293b;
+  border: 2px solid var(--accent-gold);
+  color: #fef08a;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+@media (max-width: 600px) {
+  .dq-panel {
+    padding: 14px 14px;
+  }
+  .hud-status-box {
+    min-width: 142px;
+    padding: 5px 8px;
+  }
+  .hud-center-badge {
+    font-size: 11px;
+    padding: 4px 8px;
+    gap: 5px;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .hud-center-badge small {
+    display: none;
+  }
+  .hud-pc-hint {
+    display: none;
+  }
+}

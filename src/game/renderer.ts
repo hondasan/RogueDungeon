@@ -1,0 +1,676 @@
+import type {
+  BiomeType,
+  ChestRarity,
+  EnemyState,
+  FloorData,
+  PlayerState,
+  SimulationSnapshot
+} from './types';
+
+const ASSET_NAMES = [
+  'player1.png',
+  'player2.png',
+  'enemy_slime.png',
+  'enemy_goblin.png',
+  'enemy_bat.png',
+  'enemy_skeleton.png',
+  'enemy_golem.png',
+  'enemy_dragon.png',
+  'chest_wood.png',
+  'chest_silver.png',
+  'chest_gold.png',
+  'stairs.png',
+  'potion.png',
+  'icon_sword.png',
+  'icon_axe.png',
+  'icon_staff.png',
+  'icon_holy_staff.png',
+  'icon_bow.png',
+  'icon_claw.png',
+  'icon_armor.png',
+  'icon_shield.png',
+  'icon_accessory.png',
+  'tile_ruins_floor.png',
+  'tile_ruins_wall.png',
+  'tile_cave_floor.png',
+  'tile_cave_wall.png',
+  'tile_lava_floor.png',
+  'tile_lava_wall.png',
+  'tile_abyss_floor.png',
+  'tile_abyss_wall.png',
+  'title_bg.png',
+  'camp_bg.png'
+];
+
+export class AssetManager {
+  private images = new Map<string, HTMLImageElement>();
+  private tintCache = new Map<string, HTMLCanvasElement>();
+
+  public async preload(): Promise<void> {
+    await Promise.all(
+      ASSET_NAMES.map(
+        (name) =>
+          new Promise<void>((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              this.images.set(name, img);
+              resolve();
+            };
+            img.onerror = () => resolve();
+            img.src = `./assets/${name}`;
+          })
+      )
+    );
+  }
+
+  public get(name: string): HTMLImageElement | null {
+    const img = this.images.get(name);
+    if (!img || !img.complete || img.naturalWidth === 0) return null;
+    return img;
+  }
+
+  public getTinted(name: string, tint: string): HTMLCanvasElement | null {
+    const key = `${name}_${tint}`;
+    const cached = this.tintCache.get(key);
+    if (cached) return cached;
+
+    const img = this.get(name);
+    if (!img) return null;
+
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.drawImage(img, 0, 0);
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = tint;
+    ctx.globalAlpha = 0.42;
+    ctx.fillRect(0, 0, c.width, c.height);
+    this.tintCache.set(key, c);
+    return c;
+  }
+}
+
+export class GameRenderer {
+  private camX = 0;
+  private camY = 0;
+  private camInitialized = false;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private assets: AssetManager
+  ) {}
+
+  public resetCamera(): void {
+    this.camInitialized = false;
+  }
+
+  public render(
+    floorData: FloorData,
+    snapshot: SimulationSnapshot,
+    localPlayerId: string,
+    nowSec: number
+  ): void {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const viewW = this.canvas.clientWidth || window.innerWidth;
+    const viewH = this.canvas.clientHeight || window.innerHeight;
+    const targetW = Math.round(viewW * dpr);
+    const targetH = Math.round(viewH * dpr);
+
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    const localPlayer =
+      snapshot.players.find((p) => p.id === localPlayerId) ?? snapshot.players[0];
+
+    if (localPlayer) {
+      if (!this.camInitialized) {
+        this.camX = localPlayer.x;
+        this.camY = localPlayer.y;
+        this.camInitialized = true;
+      } else {
+        this.camX += (localPlayer.x - this.camX) * 0.16;
+        this.camY += (localPlayer.y - this.camY) * 0.16;
+      }
+    }
+
+    // 画面クリア（ダンジョン外の闇）
+    ctx.fillStyle = this.getBiomeVoidColor(floorData.biome);
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    const offsetX = Math.round(viewW / 2 - this.camX);
+    const offsetY = Math.round(viewH / 2 - this.camY);
+
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+
+    // 可視タイル範囲のみ描画
+    const ts = floorData.tileSize;
+    const minTx = Math.max(0, Math.floor((this.camX - viewW / 2) / ts) - 1);
+    const maxTx = Math.min(floorData.width - 1, Math.ceil((this.camX + viewW / 2) / ts) + 1);
+    const minTy = Math.max(0, Math.floor((this.camY - viewH / 2) / ts) - 1);
+    const maxTy = Math.min(floorData.height - 1, Math.ceil((this.camY + viewH / 2) / ts) + 1);
+
+    const floorTile = this.assets.get(`tile_${floorData.biome}_floor.png`);
+    const wallTile = this.assets.get(`tile_${floorData.biome}_wall.png`);
+
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const idx = ty * floorData.width + tx;
+        if (floorData.explored[idx] === 0) continue;
+
+        const isFloor = floorData.tiles[idx] === 1;
+        const px = tx * ts;
+        const py = ty * ts;
+        const img = isFloor ? floorTile : wallTile;
+        if (img) {
+          ctx.drawImage(img, px, py, ts, ts);
+        } else {
+          ctx.fillStyle = isFloor ? '#57534e' : '#292524';
+          ctx.fillRect(px, py, ts, ts);
+        }
+      }
+    }
+
+    // 階段描画
+    this.drawStairs(ctx, floorData, snapshot.stairsCountdown, nowSec);
+
+    // マップ配置の個別宝箱（自分未回収分のみ表示）
+    for (const ch of snapshot.chests) {
+      if (ch.collectedBy.includes(localPlayerId)) continue;
+      const tx = Math.floor(ch.x / ts);
+      const ty = Math.floor(ch.y / ts);
+      if (floorData.explored[ty * floorData.width + tx] === 0) continue;
+      this.drawChest(ctx, ch.x, ch.y, ch.rarity, nowSec);
+    }
+
+    // 敵ドロップ（自分専用宝箱 or 共有やくそう）
+    for (const d of snapshot.drops) {
+      if (d.ownerId && d.ownerId !== localPlayerId) continue;
+      if (d.kind === 'chest' && d.rarity) {
+        this.drawChest(ctx, d.x, d.y, d.rarity, nowSec);
+      } else if (d.kind === 'potion') {
+        const bob = Math.sin(nowSec * 5 + d.x) * 3;
+        const img = this.assets.get('potion.png');
+        if (img) {
+          ctx.drawImage(img, d.x - 16, d.y - 16 + bob, 32, 32);
+        } else {
+          ctx.fillStyle = '#22c55e';
+          ctx.beginPath();
+          ctx.arc(d.x, d.y + bob, 9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // オートエイムターゲットリング
+    if (localPlayer && localPlayer.targetEnemyId) {
+      const target = snapshot.enemies.find((e) => e.id === localPlayer.targetEnemyId);
+      if (target) {
+        ctx.save();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(
+          target.x,
+          target.y + 4,
+          target.radius + 7 + Math.sin(nowSec * 8) * 2,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // エフェクト（床系：heal_area, explosion, ring）
+    for (const fx of snapshot.effects) {
+      const progress = 1 - fx.life / fx.maxLife;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, fx.life / fx.maxLife);
+      if (fx.kind === 'heal_area') {
+        ctx.fillStyle = 'rgba(74, 222, 128, 0.22)';
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, fx.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (fx.kind === 'explosion') {
+        ctx.fillStyle = fx.color;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, fx.radius * (0.45 + progress * 0.55), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (fx.kind === 'ring' || fx.kind === 'levelup') {
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = fx.kind === 'levelup' ? 4 : 3;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, fx.radius * (0.4 + progress * 0.7), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 敵描画
+    for (const enemy of snapshot.enemies) {
+      const tx = Math.floor(enemy.x / ts);
+      const ty = Math.floor(enemy.y / ts);
+      if (
+        tx < 0 ||
+        tx >= floorData.width ||
+        ty < 0 ||
+        ty >= floorData.height ||
+        floorData.explored[ty * floorData.width + tx] === 0
+      ) {
+        continue;
+      }
+      this.drawEnemy(ctx, enemy);
+    }
+
+    // プレイヤー描画
+    for (const p of snapshot.players) {
+      this.drawPlayer(ctx, p, p.id === localPlayerId, nowSec);
+    }
+
+    // 斬撃エフェクト描画
+    for (const fx of snapshot.effects) {
+      if (fx.kind === 'slash') {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, fx.life / fx.maxLife);
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        const span = fx.arc ?? Math.PI * 0.75;
+        ctx.arc(fx.x, fx.y, fx.radius * 0.78, fx.angle - span / 2, fx.angle + span / 2);
+        ctx.stroke();
+        ctx.restore();
+      } else if (fx.kind === 'hit') {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, fx.life / fx.maxLife);
+        ctx.fillStyle = fx.color;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, fx.radius * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 弾描画
+    for (const pr of snapshot.projectiles) {
+      ctx.save();
+      ctx.fillStyle = pr.color;
+      ctx.strokeStyle = '#1e1b18';
+      ctx.lineWidth = 2;
+      if (pr.kind === 'arrow') {
+        const ang = Math.atan2(pr.vy, pr.vx);
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.moveTo(10, 0);
+        ctx.lineTo(-8, -4);
+        ctx.lineTo(-8, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (pr.kind === 'boomerang') {
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(nowSec * 16);
+        ctx.beginPath();
+        ctx.arc(0, 0, pr.radius, 0, Math.PI * 1.4);
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = pr.color;
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // ダメージ・回復ポップアップ
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const ft of snapshot.floatingTexts) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
+      ctx.font = `900 ${ft.size}px "Hiragino Maru Gothic ProN", "Yu Gothic", sans-serif`;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#1c1917';
+      ctx.strokeText(ft.text, ft.x, ft.y);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+      ctx.restore();
+    }
+
+    ctx.restore(); // world transform end
+
+    // 2人時：相方が画面外にいる場合の方向矢印インジケーター
+    if (localPlayer && snapshot.players.length > 1) {
+      const ally = snapshot.players.find((p) => p.id !== localPlayer.id);
+      if (ally) {
+        const sx = ally.x + offsetX;
+        const sy = ally.y + offsetY;
+        const margin = 44;
+        if (sx < 0 || sx > viewW || sy < 0 || sy > viewH) {
+          const ang = Math.atan2(ally.y - localPlayer.y, ally.x - localPlayer.x);
+          const ix = Math.max(margin, Math.min(viewW - margin, viewW / 2 + Math.cos(ang) * (viewW * 0.42)));
+          const iy = Math.max(margin + 40, Math.min(viewH - margin, viewH / 2 + Math.sin(ang) * (viewH * 0.38)));
+
+          ctx.save();
+          ctx.translate(ix, iy);
+          ctx.fillStyle = ally.downed ? '#ef4444' : '#38bdf8';
+          ctx.strokeStyle = '#1c1917';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, 18, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 12px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(ally.downed ? 'SOS' : 'P2', 0, 1);
+          ctx.restore();
+        }
+      }
+    }
+
+    // 右上ミニマップ描画
+    this.drawMinimap(ctx, viewW, floorData, snapshot, localPlayerId);
+
+    ctx.restore();
+  }
+
+  private drawStairs(
+    ctx: CanvasRenderingContext2D,
+    floorData: FloorData,
+    countdown: number | null,
+    nowSec: number
+  ): void {
+    const sx = floorData.stairsPoint.x;
+    const sy = floorData.stairsPoint.y;
+    const tx = Math.floor(sx / floorData.tileSize);
+    const ty = Math.floor(sy / floorData.tileSize);
+    if (floorData.explored[ty * floorData.width + tx] === 0) return;
+
+    const img = this.assets.get('stairs.png');
+    if (img) {
+      ctx.drawImage(img, sx - 22, sy - 22, 44, 44);
+    } else {
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(sx - 18, sy - 18, 36, 36);
+    }
+
+    // 階段の光輪
+    ctx.save();
+    ctx.strokeStyle = countdown !== null ? '#4ade80' : '#fbbf24';
+    ctx.lineWidth = 2.5;
+    ctx.globalAlpha = 0.55 + Math.sin(nowSec * 4) * 0.25;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 26, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (countdown !== null) {
+      ctx.globalAlpha = 1;
+      ctx.font = 'bold 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fef08a';
+      ctx.strokeStyle = '#1c1917';
+      ctx.lineWidth = 3;
+      const text = `あと ${Math.ceil(countdown)}秒`;
+      ctx.strokeText(text, sx, sy - 30);
+      ctx.fillText(text, sx, sy - 30);
+    }
+    ctx.restore();
+  }
+
+  private drawChest(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    rarity: ChestRarity,
+    nowSec: number
+  ): void {
+    const bob = Math.sin(nowSec * 4 + x) * 2;
+    const glow =
+      rarity === 'gold' ? 'rgba(250, 204, 21, 0.35)' : rarity === 'silver' ? 'rgba(56, 189, 248, 0.3)' : null;
+    if (glow) {
+      ctx.save();
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    const img = this.assets.get(`chest_${rarity}.png`);
+    if (img) {
+      ctx.drawImage(img, x - 18, y - 18 + bob, 36, 36);
+    } else {
+      ctx.fillStyle = rarity === 'gold' ? '#eab308' : rarity === 'silver' ? '#94a3b8' : '#b45309';
+      ctx.fillRect(x - 12, y - 10 + bob, 24, 20);
+    }
+  }
+
+  private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyState): void {
+    const bounce = Math.abs(Math.sin(e.walkPhase)) * 3;
+    const size = e.radius * 2.5;
+
+    // 影
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(e.x, e.y + e.radius * 0.75, e.radius * 0.85, e.radius * 0.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const spriteName = `enemy_${e.kind}.png`;
+    const sprite = e.tintColor
+      ? this.assets.getTinted(spriteName, e.tintColor) ?? this.assets.get(spriteName)
+      : this.assets.get(spriteName);
+
+    if (sprite) {
+      if (e.hitFlashTimer > 0) {
+        ctx.filter = 'brightness(2.2)';
+      }
+      ctx.drawImage(sprite, e.x - size / 2, e.y - size / 2 - bounce, size, size);
+      ctx.filter = 'none';
+    } else {
+      ctx.fillStyle = e.hitFlashTimer > 0 ? '#ffffff' : e.tintColor ?? '#ef4444';
+      ctx.beginPath();
+      ctx.arc(e.x, e.y - bounce, e.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // スタンアイコン
+    if (e.stunTimer > 0) {
+      ctx.fillStyle = '#fde047';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('★ピヨり★', e.x, e.y - e.radius - 16);
+    }
+
+    // HPバー（削れた時または常時小さく表示）
+    if (e.hp < e.maxHp) {
+      const bw = 34;
+      const bh = 5;
+      const bx = e.x - bw / 2;
+      const by = e.y - e.radius - 11;
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
+      ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(bx, by, bw * Math.max(0, e.hp / e.maxHp), bh);
+    }
+    ctx.restore();
+  }
+
+  private drawPlayer(
+    ctx: CanvasRenderingContext2D,
+    p: PlayerState,
+    isLocal: boolean,
+    nowSec: number
+  ): void {
+    const moving = Math.hypot(p.vx, p.vy) > 10;
+    const bounce = moving ? Math.abs(Math.sin(p.walkPhase)) * 3.5 : 0;
+
+    ctx.save();
+    // 影
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + 13, 14, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 防御バフオーラ
+    if (p.defBuffTimer > 0) {
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 24, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 無敵点滅
+    if (p.invulnTimer > 0 && Math.floor(nowSec * 20) % 2 === 0) {
+      ctx.globalAlpha = 0.45;
+    }
+
+    if (p.downed) {
+      ctx.globalAlpha = 0.55;
+    }
+
+    const img = this.assets.get(`player${p.colorIndex}.png`);
+    if (img) {
+      ctx.drawImage(img, p.x - 22, p.y - 24 - bounce, 44, 44);
+    } else {
+      ctx.fillStyle = p.colorIndex === 1 ? '#3b82f6' : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - bounce, 15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 名前タグ（2人時やローカル識別）
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = '#1c1917';
+    ctx.lineWidth = 3;
+    const label = isLocal ? `${p.name}` : `${p.name}`;
+    ctx.strokeText(label, p.x, p.y - 28);
+    ctx.fillStyle = p.colorIndex === 1 ? '#93c5fd' : '#fca5a5';
+    ctx.fillText(label, p.x, p.y - 28);
+
+    // ダウン時のSOS & 蘇生進捗円
+    if (p.downed) {
+      ctx.fillStyle = '#ef4444';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.strokeText('SOS! 近づいて蘇生', p.x, p.y - 42);
+      ctx.fillText('SOS! 近づいて蘇生', p.x, p.y - 42);
+
+      if (p.reviveProgress > 0) {
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(
+          p.x,
+          p.y,
+          28,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * p.reviveProgress
+        );
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawMinimap(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    floorData: FloorData,
+    snapshot: SimulationSnapshot,
+    localPlayerId: string
+  ): void {
+    const isNarrow = viewW <= 600;
+    const scale = isNarrow ? 2.4 : 3;
+    const mw = floorData.width * scale;
+    const mh = floorData.height * scale;
+    const mx = viewW - mw - 12;
+    const my = isNarrow ? 64 : 56;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 12, 20, 0.72)';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.fillRect(mx - 4, my - 4, mw + 8, mh + 8);
+    ctx.strokeRect(mx - 4, my - 4, mw + 8, mh + 8);
+
+    for (let y = 0; y < floorData.height; y++) {
+      for (let x = 0; x < floorData.width; x++) {
+        const idx = y * floorData.width + x;
+        if (floorData.explored[idx] === 0) continue;
+        if (floorData.tiles[idx] === 1) {
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(mx + x * scale, my + y * scale, scale, scale);
+        }
+      }
+    }
+
+    // 階段
+    const stx = Math.floor(floorData.stairsPoint.x / floorData.tileSize);
+    const sty = Math.floor(floorData.stairsPoint.y / floorData.tileSize);
+    if (floorData.explored[sty * floorData.width + stx] === 1) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(mx + stx * scale - 1, my + sty * scale - 1, scale + 2, scale + 2);
+    }
+
+    // 未回収宝箱
+    for (const ch of snapshot.chests) {
+      if (ch.collectedBy.includes(localPlayerId)) continue;
+      const cx = Math.floor(ch.x / floorData.tileSize);
+      const cy = Math.floor(ch.y / floorData.tileSize);
+      if (floorData.explored[cy * floorData.width + cx] === 1) {
+        ctx.fillStyle = ch.rarity === 'gold' ? '#fde047' : '#38bdf8';
+        ctx.fillRect(mx + cx * scale, my + cy * scale, scale, scale);
+      }
+    }
+
+    // プレイヤー
+    for (const p of snapshot.players) {
+      const px = (p.x / floorData.tileSize) * scale;
+      const py = (p.y / floorData.tileSize) * scale;
+      ctx.fillStyle = p.downed ? '#ef4444' : p.id === localPlayerId ? '#4ade80' : '#f472b6';
+      ctx.beginPath();
+      ctx.arc(mx + px, my + py, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private getBiomeVoidColor(biome: BiomeType): string {
+    switch (biome) {
+      case 'ruins':
+        return '#161412';
+      case 'cave':
+        return '#17110d';
+      case 'lava':
+        return '#120a0d';
+      case 'abyss':
+        return '#0b0818';
+    }
+  }
+}
